@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0d2b4c"/>
+  <g transform="translate(256 256)">
+    <circle r="196" fill="none" stroke="#c7d6e8" stroke-width="6"/>
+    <circle r="174" fill="none" stroke="#c7d6e8" stroke-width="2" stroke-dasharray="3 9"/>
+    <g stroke="#c7d6e8" stroke-width="6" stroke-linecap="round">
+      <line x1="0" y1="-196" x2="0" y2="-170"/><line x1="0" y1="196" x2="0" y2="170"/>
+      <line x1="-196" y1="0" x2="-170" y2="0"/><line x1="196" y1="0" x2="170" y2="0"/>
+    </g>
+    <!-- diagonal short points -->
+    <g fill="#5b8cd6">
+      <path d="M0 0 L88 -88 L34 -14 Z"/><path d="M0 0 L88 88 L14 34 Z"/>
+      <path d="M0 0 L-88 88 L-34 14 Z"/><path d="M0 0 L-88 -88 L-14 -34 Z"/>
+    </g>
+    <g fill="#8fb4ea">
+      <path d="M0 0 L88 -88 L14 -34 Z"/><path d="M0 0 L88 88 L34 14 Z"/>
+      <path d="M0 0 L-88 88 L-14 34 Z"/><path d="M0 0 L-88 -88 L-34 -14 Z"/>
+    </g>
+    <!-- cardinal points -->
+    <path d="M0 -150 L30 -30 L0 0 Z" fill="#ff5fb0"/><path d="M0 -150 L-30 -30 L0 0 Z" fill="#e0489e"/>
+    <path d="M0 150 L30 30 L0 0 Z" fill="#ffffff"/><path d="M0 150 L-30 30 L0 0 Z" fill="#dfe8f4"/>
+    <path d="M150 0 L30 30 L0 0 Z" fill="#ffffff"/><path d="M150 0 L30 -30 L0 0 Z" fill="#dfe8f4"/>
+    <path d="M-150 0 L-30 -30 L0 0 Z" fill="#ffffff"/><path d="M-150 0 L-30 30 L0 0 Z" fill="#dfe8f4"/>
+    <circle r="16" fill="#0d2b4c" stroke="#ffffff" stroke-width="6"/>
+  </g>
+</svg>

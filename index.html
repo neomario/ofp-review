@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OFP Review</title>
+<meta name="theme-color" content="#0d2b4c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="OFP Review">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<script>try{const m=localStorage.getItem('ofp-mode');if(m==='light'||m==='dark')document.documentElement.dataset.mode=m}catch(e){}</script>
+<style>
+:root{color-scheme:light dark;
+  --paper:light-dark(#f4f2ec,#0e141b);--grid:light-dark(#e6e1d4,#17202a);--card:light-dark(#ffffff,#161e29);
+  --ink:light-dark(#121519,#e9edf2);--mute:light-dark(#5a606b,#9aa6b5);--line:light-dark(#121519,#7d8a9c);--soft:light-dark(#dcd6c8,#2a3542);
+  --navy:#0d2b4c;--blue:light-dark(#0b5cad,#74b3ff);--bluebg:light-dark(#e8f0fa,#132539);--mag:light-dark(#b0177e,#ff6fc4);--magbg:light-dark(#fbedf5,#2b1526);
+  --ok:light-dark(#1d7a3e,#5fd68a);--okbg:light-dark(#e5f3e9,#12301e);--warn:light-dark(#a35c00,#ffb44d);--warnbg:light-dark(#fff2de,#33240d);
+  --r:16px;--fs:17px}
+:root[data-mode=light]{color-scheme:light}:root[data-mode=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background-color:var(--paper);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:32px 32px;
+  color:var(--ink);font:400 var(--fs)/1.45 -apple-system,"SF Pro Text","Helvetica Neue",Roboto,system-ui,sans-serif;min-height:100vh;overflow-x:clip}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
+button,.btn{font:600 16px/1 inherit;font-family:inherit;min-height:48px;padding:0 20px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none}
+button.pri,.btn.pri{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#08121f)}
+button.danger{border-color:var(--mag);color:var(--mag)}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+select{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1.5px solid var(--soft);background:var(--card);color:var(--ink);padding:0 10px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) max(env(safe-area-inset-right),20px) 10px max(env(safe-area-inset-left),20px);display:flex;align-items:center;gap:14px}
+.brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none}
+.brand img{width:40px;height:40px;border-radius:10px}
+.brand b{font-size:20px;letter-spacing:.01em}.brand small{display:block;font-size:12px;color:#9fb6d2;font-weight:500}
+.tabs{margin-left:auto;display:flex;gap:6px;background:#0a2240;border-radius:14px;padding:4px}
+.tabs a{color:#c7d6e8;text-decoration:none;font-weight:600;font-size:16px;padding:0 18px;min-height:42px;display:flex;align-items:center;border-radius:10px}
+.tabs a[aria-current=page]{background:#fff;color:var(--navy)}
+
+main{max-width:1180px;margin:0 auto;padding:24px max(env(safe-area-inset-right),20px) calc(env(safe-area-inset-bottom) + 40px) max(env(safe-area-inset-left),20px)}
+h1{font-size:30px;line-height:1.1;margin:0}
+h2{font-size:21px;line-height:1.2;margin:0}
+.sub{color:var(--mute);font-size:15px;margin:4px 0 0}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);box-shadow:0 2px 0 var(--line)}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;padding:4px 9px;border-radius:8px;white-space:nowrap}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.no{background:var(--magbg);color:var(--mag)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.info{background:var(--bluebg);color:var(--blue)}
+.hidden{display:none!important}
+
+/* home */
+.home{display:grid;grid-template-columns:1fr;gap:22px}
+@media (min-width:900px) and (orientation:landscape){.home{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}.add{align-self:start;min-height:420px}}
+.add{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:38px 26px;min-height:340px;cursor:pointer;
+  background:radial-gradient(circle at 50% 42%,var(--bluebg),var(--card) 62%)}
+.add.over{outline:3px solid var(--mag);outline-offset:3px}
+.add .rose{width:150px;height:150px;color:var(--blue)}
+.add h1{font-size:32px}
+.add p{margin:0;color:var(--mute);max-width:34ch}
+.add input{position:absolute;width:1px;height:1px;opacity:0}
+.libline{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:4px}
+.libline a{color:var(--blue);font-weight:600;font-size:15px}
+.hist-h{display:flex;align-items:baseline;justify-content:space-between;margin:2px 4px 10px}
+.list{display:grid;gap:12px}
+.plan{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:16px 18px;text-decoration:none;color:inherit;align-items:center}
+.plan .fl{font-size:24px;font-weight:800;letter-spacing:.01em;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.plan .rt{font-weight:700;color:var(--blue)}
+.plan .tm{font-size:16px;color:var(--ink)}
+.plan .tm b{font-weight:700}
+.plan .meta{font-size:14px;color:var(--mute)}
+.plan .chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.plan .go{font-size:28px;color:var(--mute);grid-row:1/3;grid-column:2}
+.empty{padding:34px 20px;text-align:center;color:var(--mute)}
+
+/* detail */
+.dhead{padding:22px;display:grid;gap:14px}
+.dhead .row{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:baseline}
+.dhead .big{font-size:34px;font-weight:800}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kv div{background:var(--paper);border-radius:12px;padding:10px 12px}
+.kv small{display:block;font-size:12px;color:var(--mute);font-weight:600;text-transform:none}
+.kv b{font-size:18px}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+.sec{margin-top:18px;padding:18px 20px}
+.sec h2{margin-bottom:10px}
+.alert{padding:10px 12px;border-radius:10px;margin:6px 0;font-size:15px;background:var(--magbg);border-left:4px solid var(--mag)}
+.alert.ok{background:var(--okbg);border-left-color:var(--ok)}
+.alert.warn{background:var(--warnbg);border-left-color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:12px;color:var(--mute);font-weight:700;padding:6px 8px;border-bottom:1.5px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--soft);vertical-align:top}
+.scroll{overflow-x:auto}
+.chart{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--soft)}
+
+/* library */
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.slot{position:relative;padding:16px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
+.slot .k{font:700 13px ui-monospace,Menlo,monospace;color:var(--blue)}
+.slot b{font-size:18px}
+.slot .f{font-size:14px;color:var(--mute);overflow-wrap:anywhere}
+.slot input{position:absolute;width:1px;height:1px;opacity:0}
+.slot .act{margin-top:auto;color:var(--blue);font-weight:700;font-size:15px}
+.seg{display:inline-grid;grid-template-columns:repeat(3,auto);gap:4px;background:var(--paper);border:1.5px solid var(--soft);border-radius:12px;padding:4px}
+.seg button{min-height:40px;border:0;padding:0 16px;background:transparent}
+.seg button[aria-pressed=true]{background:var(--navy);color:#fff}
+
+/* progress */
+.ov{position:fixed;inset:0;z-index:20;background:rgba(6,16,28,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.prog{width:min(460px,100%);padding:26px;display:grid;gap:14px;text-align:center}
+.prog .rose{width:84px;height:84px;margin:0 auto;color:var(--blue);animation:spin 6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .25s}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);z-index:30;padding:12px 18px;border-radius:12px;background:var(--navy);color:#fff;font-size:15px;max-width:min(560px,92vw);box-shadow:0 8px 30px rgba(0,0,0,.25)}
+@media (max-width:600px){:root{--fs:16px}.tabs a{padding:0 12px}.brand small{display:none}.dhead .big{font-size:28px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="rose" viewBox="-100 -100 200 200">
+    <circle r="92" fill="none" stroke="currentColor" stroke-width="2.5"/>
+    <circle r="82" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 5"/>
+    <g fill="currentColor" opacity=".35"><path d="M0 0L36-36L14-6Z"/><path d="M0 0L36 36L6 14Z"/><path d="M0 0L-36 36L-14 6Z"/><path d="M0 0L-36-36L-6-14Z"/></g>
+    <path d="M0-70L12-12L0 0Z" fill="var(--mag)"/><path d="M0-70L-12-12L0 0Z" fill="var(--mag)" opacity=".8"/>
+    <g fill="currentColor"><path d="M0 70L12 12L0 0Z"/><path d="M70 0L12 12L0 0Z"/><path d="M-70 0L-12-12L0 0Z"/></g>
+    <g fill="currentColor" opacity=".7"><path d="M0 70L-12 12L0 0Z"/><path d="M70 0L12-12L0 0Z"/><path d="M-70 0L-12 12L0 0Z"/></g>
+    <circle r="6" fill="var(--card)" stroke="currentColor" stroke-width="2.5"/>
+  </symbol>
+</svg>
+
+<header class="top">
+  <a class="brand" href="#home"><img src="logo.svg" alt=""><span><b>OFP Review</b><small>Offline uçuş planı inceleme</small></span></a>
+  <nav class="tabs" aria-label="Bölümler"><a href="#home" data-tab="home">Planlar</a><a href="#library" data-tab="library">Kütüphane</a></nav>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section id="v-home" class="home">
+    <label class="card add" id="add">
+      <svg class="rose" aria-hidden="true"><use href="#rose"/></svg>
+      <h1>Uçuş planı ekle</h1>
+      <p>OFP PDF'ini seç ya da buraya bırak. İnceleme bu cihazda yapılır, internet gerekmez.</p>
+      <span class="btn pri">PDF seç</span>
+      <div class="libline" id="libline"></div>
+      <input type="file" accept="application/pdf,.pdf" id="ofpIn">
+    </label>
+    <div>
+      <div class="hist-h"><h2>Geçmiş planlar</h2><span class="sub" id="histCount"></span></div>
+      <div class="list" id="hist"><div class="card empty">Henüz plan yok.</div></div>
+    </div>
+  </section>
+
+  <!-- DETAIL -->
+  <section id="v-plan" class="hidden"></section>
+
+  <!-- LIBRARY -->
+  <section id="v-library" class="hidden">
+    <h1>Kütüphane</h1>
+    <p class="sub">Dokümanlar yalnızca bu cihazda saklanır. Bir kez yüklemen yeterli; inceleme sırasında otomatik kullanılır.</p>
+
+    <div class="card sec"><h2>MEL / MMEL / CDL</h2><p class="sub">Uçak tipine göre seçilir: 773ER / 77W / 777F → 777 MEL · 789 → 787 MEL</p>
+      <div class="lgrid" id="melSlots" style="margin-top:12px"></div></div>
+
+    <div class="card sec"><h2>Jeppesen · State Rules &amp; Emergency</h2><p class="sub">Geçilen FIR'ların ICAO farkları ve acil durum bölümleri bu PDF'lerden bulunur ve plana eklenir.</p>
+      <div class="lgrid" id="jeppSlots" style="margin-top:12px"></div></div>
+
+    <div class="card sec"><h2>Limitler</h2>
+      <p class="sub" style="margin-bottom:8px">OM-A 8.1.2.8 rüzgâr tablosu (RWYCC) ve Table 4 planlama minimaları uygulamada tanımlı. Yaklaşma minimaları Jeppesen kartlarında olduğundan varsayılan CAT I ILS (200 ft / 550 m) kullanılır.</p>
+      <div class="scroll"><table><thead><tr><th>RWYCC</th><th>Crosswind (gust dahil)</th><th>Tailwind</th></tr></thead><tbody id="windTbl"></tbody></table></div>
+    </div>
+
+    <div class="card sec"><h2>Görünüm ve depolama</h2>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px">
+        <div class="seg" role="group" aria-label="Görünüm"><button data-mode="light">Açık</button><button data-mode="dark">Koyu</button><button data-mode="system">Sistem</button></div>
+        <span class="sub" id="storage"></span>
+        <span class="pill info" id="offline">Offline durumu kontrol ediliyor…</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="ov hidden" id="ov"><div class="card prog"><svg class="rose" aria-hidden="true"><use href="#rose"/></svg><b id="pt">Hazırlanıyor…</b><div class="bar"><i id="pb"></i></div><span class="sub" id="ps"></span></div></div>
+<div class="toast hidden" id="toast" role="status"></div>
+
+<script src="pdf.min.js"></script>
+<script src="pdf-lib.min.js"></script>
+<script src="tesseract.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
