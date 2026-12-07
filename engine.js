@@ -3,6 +3,9 @@
    Output: annotated PDF bytes + report object. */
 
 import { annotateFpl } from './fpl.js';
+import { lookupMel as lookupMelX, melSection, readRevision } from './mel.js';
+import { annotateOceanic } from './oceanic.js';
+export { melSection, readRevision };
 
 const RED = [0.85, 0, 0];
 const MON = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
@@ -111,6 +114,9 @@ class Ann {
     this.text(p.n, x, y, s, size, bold);
   }
   ellipse(page, cx, cy, rx, ry, rotDeg) { this.list.push({ t: 'el', page, cx, cy, rx, ry, rotDeg }); }
+  box(page, r) { if (r) this.list.push({ t: 'bx', page, r }); }
+  bline(page, x1, y1, x2, y2) { this.list.push({ t: 'bl', page, x1, y1, x2, y2 }); }
+  btext(page, x, y, s, size = 8) { this.list.push({ t: 'bt', page, x, y, s, size }); }
   link(page, r, key) { this.list.push({ t: 'ln', page, r, key }); }
   line(page, x1, y1, x2, y2, w = 0.5) { this.list.push({ t: 'li', page, x1, y1, x2, y2, w }); }
   arrow(page, x1, y1, x2, y2, w = 0.5) {
@@ -244,7 +250,7 @@ function highlightPlanPages(pages, A, core) {
 
 /* ---------------- nav log ---------------- */
 function parseNavlog(pages) {
-  const wpts = []; const firs = []; const moca = [];
+  const wpts = []; const firs = []; const moca = []; const rows = [];
   for (const p of pages) {
     if (!p.lines.some(l => /^AWY\s+WPT\s+FRQ/.test(l.text))) continue;
     const L = p.lines;
@@ -260,6 +266,7 @@ function parseNavlog(pages) {
       const firCode = a.match(/\b[A-Z0-9\/(). -]+?\s{2,}([A-Z]{4})\s{3,}/);
       const gsM = c.trim().split(/\s+/);
       wpts.push({ name: wpt.replace(/\/.*$/, ''), accd, page: p.n, line: i });
+      rows.push({ page: p.n, L1: L[i], L2: L[i + 1], L3: L[i + 2], raw: wpt, accd });
       const mm = b.match(/^(\s*)(\d{3})(?=\s|$)/);
       if (mm) moca.push({ v: +mm[2], page: p.n, L: L[i + 1], c0: mm[1].length, c1: mm[1].length + 3, wpt: wpt.replace(/\/.*$/, ''), awy: m1[0], accd });
       if (firM) {
@@ -273,7 +280,7 @@ function parseNavlog(pages) {
   for (const w of wpts) { const k = w.name + w.accd; if (!seen.has(k)) { seen.add(k); W.push(w); } }
   const fs = new Set(); const F = [];
   for (const f of firs) { if (!fs.has(f.code + f.name)) { fs.add(f.code + f.name); F.push(f); } }
-  return { wpts: W.sort((a, b) => a.accd - b.accd), firs: F, firRows: firs, moca };
+  return { wpts: W.sort((a, b) => a.accd - b.accd), firs: F, firRows: firs, moca, rows };
 }
 
 /* ---------------- airport list ---------------- */
@@ -292,7 +299,9 @@ function parseAirportList(pages, core) {
       const a = absFromHHMM(m[3], core.etd), b0 = absFromHHMM(m[4], core.etd);
       let b = b0 < a ? new Date(+b0 + 24 * H) : b0;
       const e = (ap[m[1]] ??= { roles: new Set(), from: a, to: b });
-      e.roles.add(m[2].trim()); if (a < e.from) e.from = a; if (b > e.to) e.to = b;
+      let role = m[2].trim();
+      if (/\d/.test(role)) role = (role.match(/([A-Z][A-Z ]*)$/) || [])[1]?.trim() || 'IA';   // wrapped nav text before the role
+      e.roles.add(role); if (a < e.from) e.from = a; if (b > e.to) e.to = b;
     }
   }
   return ap;
@@ -629,10 +638,13 @@ const PREFIX_STATE = [
   ['RJ', 'JAPAN'], ['RK', 'KOREA'], ['RC', 'TAIWAN'], ['RP', 'PHILIPPINES'], ['WS', 'SINGAPORE'], ['WM', 'MALAYSIA'], ['WI', 'INDONESIA'],
   ['HE', 'EGYPT'], ['HL', 'LIBYA'], ['DT', 'TUNISIA'], ['DA', 'ALGERIA'], ['GM', 'MOROCCO'], ['HS', 'SUDAN'], ['HA', 'ETHIOPIA'],
   ['HK', 'KENYA'], ['FA', 'SOUTH AFRICA'], ['DN', 'NIGERIA'], ['K', 'UNITED STATES'], ['C', 'CANADA'], ['MM', 'MEXICO'], ['SB', 'BRAZIL'],
+  ['BI', 'ICELAND'], ['BG', 'GREENLAND'], ['BK', 'KOSOVO'], ['TX', 'BERMUDA'], ['LL', 'ISRAEL'], ['EL', 'LUXEMBOURG'], ['MU', 'CUBA'], ['MK', 'JAMAICA'], ['MY', 'BAHAMAS'], ['MD', 'DOMINICAN REPUBLIC'], ['MT', 'HAITI'], ['MZ', 'BELIZE'], ['MG', 'GUATEMALA'], ['MH', 'HONDURAS'], ['MR', 'COSTA RICA'], ['MP', 'PANAMA'], ['MN', 'NICARAGUA'], ['MS', 'EL SALVADOR'], ['TT', 'TRINIDAD'], ['TB', 'BARBADOS'], ['SA', 'ARGENTINA'], ['SC', 'CHILE'], ['SK', 'COLOMBIA'], ['SP', 'PERU'], ['SV', 'VENEZUELA'], ['SE', 'ECUADOR'], ['SU', 'URUGUAY'], ['SL', 'BOLIVIA'], ['SG', 'PARAGUAY'], ['SY', 'GUYANA'], ['SM', 'SURINAME'], ['GV', 'CAPE VERDE'], ['GO', 'SENEGAL'], ['GU', 'GUINEA'], ['GL', 'LIBERIA'], ['GF', 'SIERRA LEONE'], ['GQ', 'MAURITANIA'], ['GA', 'MALI'], ['DF', 'BURKINA FASO'], ['DG', 'GHANA'], ['DI', "COTE D'IVOIRE"], ['DR', 'NIGER'], ['FT', 'CHAD'], ['HD', 'DJIBOUTI'], ['HC', 'SOMALIA'], ['HH', 'ERITREA'], ['HR', 'RWANDA'], ['HB', 'BURUNDI'], ['HT', 'TANZANIA'], ['HU', 'UGANDA'], ['FK', 'CAMEROON'], ['FO', 'GABON'], ['FN', 'ANGOLA'], ['FZ', 'CONGO'], ['FQ', 'MOZAMBIQUE'], ['FV', 'ZIMBABWE'], ['FL', 'ZAMBIA'], ['FB', 'BOTSWANA'], ['FY', 'NAMIBIA'], ['FM', 'MADAGASCAR'], ['FIMM', 'MAURITIUS'], ['VQ', 'BHUTAN'], ['VR', 'MALDIVES'], ['WBSB', 'BRUNEI'], ['WB', 'MALAYSIA'], ['RO', 'JAPAN'], ['Y', 'AUSTRALIA'], ['NZ', 'NEW ZEALAND'], ['AY', 'PAPUA NEW GUINEA'], ['AG', 'SOLOMON'], ['NV', 'VANUATU'], ['NT', 'FRENCH POLYNESIA'], ['NW', 'NEW CALEDONIA'], ['NS', 'SAMOA'], ['NFT', 'TONGA'], ['NF', 'FIJI'], ['PA', 'UNITED STATES'], ['PH', 'UNITED STATES'], ['PG', 'UNITED STATES'], ['TJ', 'UNITED STATES'],
 ];
+// FIRs printed without an ICAO code in the nav log (oceanic / ARTCC), matched by name
+const NAME_STATE = [['REYKJAVIK', 'ICELAND'], ['BODO', 'NORWAY'], ['SHANWICK', 'UNITED KINGDOM'], ['SCOTTISH', 'UNITED KINGDOM'], ['SANTA MARIA', 'PORTUGAL'], ['GANDER', 'CANADA'], ['MONTREAL', 'CANADA'], ['MONCTON', 'CANADA'], ['EDMONTON', 'CANADA'], ['NEW YORK', 'UNITED STATES'], ['OAKLAND', 'UNITED STATES'], ['ANCHORAGE', 'UNITED STATES'], ['ARTCC', 'UNITED STATES'], ['SONDRESTROM', 'GREENLAND'], ['NUUK', 'GREENLAND']];
 const VN_IN = ['VA', 'VI', 'VO', 'VE'];
-function stateOf(code) {
-  if (!code) return null;
+function stateOf(code, name = '') {
+  if (!code) { const n = (name || '').toUpperCase(); const h = NAME_STATE.find(([k]) => n.includes(k)); return h ? h[1] : null; }
   if (VN_IN.some(x => code.startsWith(x))) return 'INDIA';
   let best = null;
   for (const [p, s] of PREFIX_STATE) if (code.startsWith(p) && (!best || p.length > best[0].length)) best = [p, s];
@@ -797,39 +809,103 @@ function drawCharts(charts, core, nav, A, S, vtOverride) {
 /* ---------------- PDF building ---------------- */
 const WIN = s => String(s).replace(/[–—]/g, '-').replace(/[^\x20-\x7E]/g, '?');
 
-async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix) {
-  const { PDFDocument, rgb, degrees, StandardFonts, BlendMode, PDFName, PDFNumber, PDFArray, PDFNull } = PDFLib;
+/* outline of the source OFP (pdf.js) -> [{title, page, children}] */
+async function readOutline(doc) {
+  const ol = await doc.getOutline();
+  if (!ol) return [];
+  const conv = async (items, depth) => {
+    const out = [];
+    for (const it of items) {
+      let page = null;
+      try {
+        let dest = it.dest;
+        if (typeof dest === 'string') dest = await doc.getDestination(dest);
+        if (Array.isArray(dest) && dest[0] != null) page = typeof dest[0] === 'object' ? await doc.getPageIndex(dest[0]) : dest[0];
+      } catch (e) { }
+      out.push({ title: it.title || '-', page, children: depth < 3 && it.items?.length ? await conv(it.items, depth + 1) : [] });
+    }
+    return out;
+  };
+  return conv(ol, 0);
+}
+
+function writeOutline(PDFLib, out, items) {
+  const { PDFName, PDFHexString, PDFNumber, PDFNull } = PDFLib;
+  const ctx = out.context;
+  const n = out.getPageCount();
+  const build = (list, parentRef) => {
+    const refs = list.map(() => ctx.nextRef());
+    list.forEach((it, i) => {
+      const d = { Title: PDFHexString.fromText(it.title), Parent: parentRef };
+      if (i > 0) d.Prev = refs[i - 1];
+      if (i < refs.length - 1) d.Next = refs[i + 1];
+      if (it.page != null && it.page >= 0 && it.page < n) d.Dest = [out.getPage(it.page).ref, PDFName.of('XYZ'), PDFNull, PDFNull, PDFNull];
+      if (it.children?.length) { const c = build(it.children, refs[i]); d.First = c.first; d.Last = c.last; d.Count = PDFNumber.of(-it.children.length); }
+      ctx.assign(refs[i], ctx.obj(d));
+    });
+    return { first: refs[0], last: refs[refs.length - 1] };
+  };
+  if (!items.length) return;
+  const rootRef = ctx.nextRef();
+  const top = build(items, rootRef);
+  ctx.assign(rootRef, ctx.obj({ Type: 'Outlines', First: top.first, Last: top.last, Count: PDFNumber.of(items.length) }));
+  out.catalog.set(PDFName.of('Outlines'), rootRef);
+}
+
+async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline = []) {
+  const { PDFDocument, rgb, degrees, StandardFonts, BlendMode, PDFName } = PDFLib;
   const src = await PDFDocument.load(ofpBytes, { ignoreEncryption: true });
   const out = await PDFDocument.create();
   const fB = await out.embedFont(StandardFonts.HelveticaBold), fR = await out.embedFont(StandardFonts.Helvetica);
-  // briefing pages
   const briefPages = brief(out, fB, fR, rgb);
   const NB = briefPages.length;
   const copied = await out.copyPages(src, src.getPageIndices());
   copied.forEach(pg => out.addPage(pg));
-  const red = rgb(...RED);
+  const red = rgb(...RED), blue = rgb(0.13, 0.36, 0.75);
   for (const a of A.list) {
     const pg = out.getPage(NB + a.page - 1);
     if (a.t === 'hl') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], color: rgb(1, 1, 0), opacity: 0.35, blendMode: BlendMode.Multiply });
     else if (a.t === 'tx') pg.drawText(WIN(a.s), { x: a.x, y: a.y, size: a.size, font: a.bold ? fB : fR, color: red, rotate: degrees(a.rot || 0) });
     else if (a.t === 'li') pg.drawLine({ start: { x: a.x1, y: a.y1 }, end: { x: a.x2, y: a.y2 }, thickness: a.w, color: red });
-    else if (a.t === 'el') pg.drawEllipse({ x: a.cx, y: a.cy, xScale: a.rx, yScale: a.ry, rotate: degrees(a.rotDeg || 0), borderColor: red, borderWidth: 2.5, opacity: 0 , borderOpacity: 1});
+    else if (a.t === 'el') pg.drawEllipse({ x: a.cx, y: a.cy, xScale: a.rx, yScale: a.ry, rotate: degrees(a.rotDeg || 0), borderColor: red, borderWidth: 2.5, opacity: 0, borderOpacity: 1 });
+    else if (a.t === 'bx') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], borderColor: blue, borderWidth: 1.3 });
+    else if (a.t === 'bl') pg.drawLine({ start: { x: a.x1, y: a.y1 }, end: { x: a.x2, y: a.y2 }, thickness: 0.9, color: blue });
+    else if (a.t === 'bt') pg.drawText(WIN(a.s), { x: a.x, y: a.y, size: a.size, font: fB, color: blue });
   }
-  // appendix
-  const targets = {};
+  // appendix (pages pulled from library documents, possibly stored in parts)
+  const targets = {}, secPages = [];
+  // resolve every appendix page first, so each source document is parsed once and released after its last page
+  // (library parts can be 20 MB / 2,800 pages; keeping several parsed at once runs mobile browsers out of memory)
+  const jobs = new Map(), left = {};
+  for (const sec of appendix) for (const it of sec.items) for (const pi of it.pages) {
+    const s = await it.src(pi);
+    jobs.set(it.key + '#' + pi, s);
+    if (s) left[s.key] = (left[s.key] || 0) + 1;
+  }
+  const docCache = {};
   for (const sec of appendix) {
     if (!sec.items.length) continue;
     const dv = out.addPage([595, 842]);
-    dv.drawText(WIN(sec.title), { x: 50, y: 760, size: 22, font: fB, color: red });
+    const divIdx = out.getPageCount() - 1;
+    dv.drawText(WIN(sec.title), { x: 50, y: 760, size: 20, font: fB, color: red });
     let y = 720;
-    for (const it of sec.items) { dv.drawText(WIN(it.label), { x: 50, y, size: 10, font: fR, color: rgb(0, 0, 0) }); y -= 15; if (y < 60) break; }
+    for (const it of sec.items) { dv.drawText(WIN(it.label), { x: 50, y, size: 9.5, font: fR, color: rgb(0, 0, 0) }); y -= 15; if (y < 60) break; }
+    const oItems = [];
     for (const it of sec.items) {
-      const bytes = await it.getBytes();
-      const lib = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      const cp = await out.copyPages(lib, it.pages);
       targets[it.key] = out.getPageCount();
-      cp.forEach((pg, k) => { out.addPage(pg); const P = out.getPage(out.getPageCount() - 1); const { width, height } = P.getSize(); P.drawText(WIN(`${it.tag} - SRC P.${it.pages[k] + 1}`), { x: 20, y: height - 14, size: 8, font: fB, color: red }); });
+      oItems.push({ title: it.outline || it.tag, page: out.getPageCount(), children: [] });
+      for (const pi of it.pages) {
+        const s = jobs.get(it.key + '#' + pi);
+        if (!s) continue;
+        const lib = await (docCache[s.key] ??= (async () => PDFDocument.load(s.bytes || await s.load(), { ignoreEncryption: true }))());
+        const [cp] = await out.copyPages(lib, [s.idx]);
+        out.addPage(cp);
+        if (--left[s.key] === 0) delete docCache[s.key];
+        const P = out.getPage(out.getPageCount() - 1); const { height } = P.getSize();
+        P.drawText(WIN(`${it.tag} - SRC P.${pi + 1}`), { x: 20, y: height - 14, size: 8, font: fB, color: red });
+      }
     }
+    secPages.push({ title: sec.outline || sec.title, page: divIdx, children: oItems });
   }
   // links
   const linkTo = (pg, r, idx) => {
@@ -843,6 +919,19 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix) {
   const links = [];
   for (const a of A.list) if (a.t === 'ln' && targets[a.key] != null) { linkTo(out.getPage(NB + a.page - 1), a.r, targets[a.key]); links.push({ from: NB + a.page, to: targets[a.key] + 1, key: a.key }); }
   for (const l of brief.links || []) if (targets[l.key] != null) { linkTo(out.getPage(l.page), l.r, targets[l.key]); links.push({ from: l.page + 1, to: targets[l.key] + 1, key: l.key }); }
+  // bookmarks: briefing, the OFP's own bookmarks (kept, shifted), added sections
+  const shift = list => list.map(o => ({ title: o.title, page: o.page != null ? NB + o.page : null, children: shift(o.children || []) }));
+  let ofpItems = shift(srcOutline || []);
+  if (!ofpItems.length) {
+    const parts = [['OFP', p => pageText(p).includes('OPERATIONAL FLIGHT PLAN PAGE 1/')], ['FPL', p => pageText(p).includes('(FPL-')],
+      ['NAV LOG', p => p.lines.some(l => /^AWY\s+WPT/.test(l.text))], ['MEL', p => (p.lines[0]?.text || '').trim() === 'MEL'],
+      ['RAIM', p => pageText(p).includes('RAIM PREDICTION')], ['MET', p => (p.lines[0]?.text || '').startsWith('Dispatch MET')],
+      ['NOTAM', p => p.lines.slice(0, 2).some(l => l.text.includes('Official Pilot Briefing'))]];
+    for (const [t, f] of parts) { const p = pages.find(f); if (p) ofpItems.push({ title: t, page: NB + p.n - 1, children: [] }); }
+  }
+  const outline = [{ title: 'GENERAL BRIEFING', page: 0, children: [] }];
+  if (NB > 1) outline.push({ title: 'FIR STATE RULES & EMERGENCY', page: 1, children: [] });
+  writeOutline(PDFLib, out, [...outline, ...ofpItems, ...secPages]);
   return { bytes: await out.save(), links, total: out.getPageCount(), nb: NB, nOrig: copied.length, targets };
 }
 
@@ -912,6 +1001,7 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const mocaMax = mocaU.reduce((a, m) => (!a || m.v > a.v ? m : a), null);
   const fplRef = lib.fplRef?.pages?.length ? lib.fplRef : null;
   const fpl = annotateFpl(pages, A, { lineRect, spanRect, refKey: fplRef ? 'FPL:GEN' : null });
+  const oceanic = annotateOceanic(nav, pages, A, { spanRect });
   for (const p of pages) for (const L of p.lines) if (/^\S+\s+(?:EEP|ETP|EXP)\d/.test(L.text) && p.lines.some(l => /^AWY\s+WPT/.test(l.text))) A.hl(p.n, lineRect(L));
 
   onProgress('NOTAMs', 0.45);
@@ -922,24 +1012,32 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
 
   onProgress('MEL', 0.6);
   const mtype = melType(core.type);
+  if (mtype && lib.loadMel) await lib.loadMel(mtype);   // the host loads only the MEL this aircraft needs
   const melLib = mtype ? lib.mel?.[mtype] : null;
-  const melItems = parseMel(pages).map(it => {
-    const lk = lookupMel(it, melLib);
-    return { ...it, lk };
-  });
+  const melItems = parseMel(pages).map(it => ({ ...it, lk: lookupMelX(it.ref, melLib) }));
   const melAppendix = [];
   for (const it of melItems) {
     A.hl(it.p.n, lineRect(it.L));
-    const tag = `[${it.lk?.type || 'MEL'} - CLICK]`;
     const r = lineRect(it.L);
-    const tx = r[2] + 8;
-    if (it.lk && it.lk.pages.length) {
-      A.text(it.p.n, tx, it.L.y, tag, 8.5);
-      const key = 'MEL:' + it.ref;
-      A.link(it.p.n, [r[0], r[1] - 1, tx + tag.length * 8.5 * 0.6, r[3] + 1], key);
-      melAppendix.push({ key, label: `${it.ref}  ${it.desc}  -> ${mtype} MEL p.${it.lk.pages.map(x => x + 1).join(',')}`, tag: `${it.lk.type} ${it.ref}`, pages: it.lk.pages, getBytes: melLib.getBytes });
-      A.text(it.p.n, r[2] + 8, it.L.y - 12, `${it.lk.type} ${mtype}${it.lk.cat ? ' CAT ' + it.lk.cat : ''} ${it.lk.flags || ''} - SEE APPENDIX`.trim(), 6.5);
-    } else A.text(it.p.n, tx, it.L.y, `[${mtype ? mtype + ' MEL ' : ''}NOT FOUND IN DOC - MANUAL CHECK]`, 7.5);
+    let tx = r[2] + 8;
+    const lk = it.lk;
+    if (!lk || !lk.all.length) { A.text(it.p.n, tx, it.L.y, `[${mtype ? mtype + ' MEL ' : ''}NOT FOUND IN DOC - MANUAL CHECK]`, 7.5); continue; }
+    const tag = (label, key, pgs, outline, divLabel) => {
+      if (!pgs.length) return;
+      const s = `[${label} - CLICK]`;
+      A.text(it.p.n, tx, it.L.y, s, 8);
+      const w = s.length * 8 * 0.6;
+      A.link(it.p.n, [tx - 1, it.L.y - 2, tx + w + 1, it.L.y + 8], key);
+      melAppendix.push({ key, label: divLabel, tag: label + ' ' + it.ref, pages: pgs, src: melLib.src, outline });
+      tx += w + 6;
+    };
+    const main = lk.type || 'MEL';
+    const mainPgs = lk.refs.mel.length ? lk.refs.mel : lk.refs.ddg.length ? lk.refs.ddg : lk.refs.cdl;
+    tag(main, 'MEL:' + it.ref, mainPgs, `${it.ref} ${it.desc} - ${main}`, `${it.ref}  ${it.desc}  -> ${mtype} ${main} p.${rng(mainPgs)}`);
+    if (lk.refs.mel.length) tag('DDG', 'DDG:' + it.ref, [...lk.refs.ddg, ...lk.refs.sup], `${it.ref} - DDG (MMEL SECTION 2)`, `${it.ref}  DDG / MMEL procedures p.${rng([...lk.refs.ddg, ...lk.refs.sup])}`);
+    if (lk.refs.cdl.length && (lk.refs.mel.length || lk.refs.ddg.length)) tag('CDL', 'CDL:' + it.ref, lk.refs.cdl, `${it.ref} - CDL`, `${it.ref}  CDL p.${rng(lk.refs.cdl)}`);
+    for (const x of lk.mmel) tag('MMEL ' + x.ref, `MMEL:${it.ref}:${x.ref}`, x.pages, `${it.ref} - MMEL REF ${x.ref}`, `${it.ref}  ALSO DISPATCH UNDER MMEL ${x.ref} p.${rng(x.pages)}`);
+    A.text(it.p.n, r[2] + 8, it.L.y - 12, `${main} ${mtype}${lk.cat ? ' CAT ' + lk.cat : ''} ${lk.flags}${lk.mmel.length ? ' | ALSO MMEL ' + lk.mmel.map(x => x.ref).join(', ') : ''} - SEE APPENDIX`.replace(/\s+/g, ' '), 6.5);
   }
 
   onProgress('RAIM / fuel', 0.65);
@@ -959,7 +1057,7 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const states = [];
   const jeppAppendix = [];
   for (const f of firSeq) {
-    const st = stateOf(f.code);
+    const st = stateOf(f.code, f.name);
     f.state = st ? st.split('|')[0] : null;
     if (!st || states.some(s => s.state === f.state)) { const prev = states.find(s => s.state === f.state); if (prev) prev.firs.push(f.code); continue; }
     const j = jeppLookup(st, lib.jepp);
@@ -970,14 +1068,14 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
       const pages = [...j.diff.slice(0, 3), ...j.emerg.slice(0, 8)];
       if (pages.length) {
         const key = 'JEPP:' + f.state;
-        jeppAppendix.push({ key, label: `${f.state}: ${j.diff.length ? 'ICAO DIFFERENCES p.' + rng(j.diff) + ' + ' : ''}EMERGENCY p.${rng(j.emerg)} (${j.region})`, tag: `JEPP ${f.state}`, pages: [...new Set(pages)], getBytes: reg.getBytes });
+        jeppAppendix.push({ key, label: `${f.state}: ${j.diff.length ? 'ICAO DIFFERENCES p.' + rng(j.diff) + ' + ' : ''}EMERGENCY p.${rng(j.emerg)} (${j.region})`, tag: `JEPP ${f.state}`, pages: [...new Set(pages)], src: reg.src, outline: `${f.state} PROCEDURE` });
         s.key = key;
       }
     }
   }
 
   /* ---------- appendix page numbers (1-based, after 2 briefing pages) ---------- */
-  const fplAppendix = fplRef ? [{ key: 'FPL:GEN', label: `ICAO FPL ITEM 10/18/19 CODES - JEPPESEN GENERAL p.${fplRef.pages.map(x => x + 1).join(',')}`, tag: 'JEPP GENERAL FPL CODES', pages: fplRef.pages.slice(0, 8), getBytes: fplRef.getBytes }] : [];
+  const fplAppendix = fplRef ? [{ key: 'FPL:GEN', label: `ICAO FPL ITEM 10/18/19 CODES - JEPPESEN GENERAL p.${fplRef.pages.map(x => x + 1).join(',')}`, tag: 'JEPP GENERAL FPL CODES', pages: fplRef.pages.slice(0, 8), src: fplRef.src, outline: 'ICAO FPL CODES (ITEM 10/18/19)' }] : [];
   const T = {}; { let n = 2 + pages.length;
     for (const sec of [melAppendix, jeppAppendix, fplAppendix]) { if (!sec.length) continue; n += 1; for (const it of sec) { T[it.key] = n + 1; n += it.pages.length; } } }
   /* ---------- briefing content ---------- */
@@ -989,17 +1087,19 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   B1.push({ p: `${core.flt} | ${core.date} | ${core.reg || '-'} / ${core.type || '-'} | ${core.dep}-${core.dest} (ALTN ${[core.altn, ...core.destAlts.filter(a => a !== core.altn)].filter(Boolean).join(', ') || '-'}; T/O ALTN ${core.toAltLabel || '-'}${core.toAltRoute && core.toAltRoute !== core.toAltLabel ? ' / ROUTE ' + core.toAltRoute : ''})`, bold: true });
   B1.push({ p: `STD ${fmtDZ(core.std)}${+core.etd !== +core.std ? ' -> ETD ' + fmtDZ(core.etd) : ''} | ETA ${core.eta ? fmtDZ(core.eta) : '-'} | WINDOW ${fmtDZ(W[0])} - ${fmtDZ(W[1])} | GD ${core.gd} NM, TRIP ${F.TRIP?.t || '-'}, AVG G/S ${sig.gs ? Math.round(sig.gs) : '-'} KT | MAXS ${core.maxs || '-'}` });
   B1.push({ p: `FUEL: TRIP ${F.TRIP?.kg ?? '-'} | CONT ${F['CONT']?.kg ?? F['CONT%3']?.kg ?? '-'} | ALTN ${core.altn || ''} | FRES ${F['FINAL RESERVE']?.kg ?? '-'} | DISP.EXT ${F['DISP.EXT.']?.kg ?? 0} | DISC ${F['DISCRETIONARY FUEL']?.kg ?? 0} | TAXI ${F.TAXI?.kg ?? '-'} | RAMP FOB ${F['TOTAL RAMP FOB']?.kg ?? '-'} KG` });
+  if (lib.sources?.length) B1.push({ p: 'SOURCES: ' + lib.sources.join(' | '), size: 6, color: 'grey' });
   B1.push({ h: '2. CRITICAL ALERTS' });
   B1.push({ p: raim.found ? (raim.alerts.length ? `RAIM: ${raim.alerts.length} NON-PASS - ${raim.alerts.slice(0, 3).join(' / ')}` : 'ALL RAIM PASS') : 'RAIM: NOT FOUND IN DOC - MANUAL CHECK', bold: true, hl: raim.alerts.length > 0, color: raim.alerts.length ? 'red' : null });
   for (const w of wx.filter(w => w.status !== 'IN')) B1.push({ p: `WX ${w.icao} (${w.role}): ${w.status} - ${w.msgs.slice(0, 2).join('; ')}`, hl: true, size: 7 });
   if (core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute) B1.push({ p: `T/O ALTN MISMATCH: OFP LABEL ${core.toAltLabel}, ROUTE TO ${core.toAltRoute} - MANUAL CHECK`, hl: true, size: 7 });
   const nsum = {}; for (const c of NT.crit) for (const k of c.cats) (nsum[k] ??= new Set()).add(c.ap);
   B1.push({ p: `IN EFFECT NOTAMs - ${Object.entries(nsum).map(([k, v]) => k + ': ' + [...v].join(' ')).join(' | ') || 'NONE CRITICAL'} (${NT.nin} IN EFFECT / ${NT.nout} OUT OF PERIOD)`, size: 7 });
-  for (const m of melItems) B1.push({ p: `MEL ${m.ref} ${m.desc}: ${m.lk?.pages.length ? `${m.lk.type}${m.lk.cat ? ' CAT ' + m.lk.cat : ''} ${m.lk.flags}` : 'NOT FOUND IN DOC - MANUAL CHECK'}`, size: 7, hl: !m.lk?.pages.length });
+  for (const m of melItems) { const ok = m.lk && m.lk.all.length; B1.push({ p: `MEL ${m.ref} ${m.desc}: ${ok ? `${m.lk.type || 'MEL'}${m.lk.cat ? ' CAT ' + m.lk.cat : ''} ${m.lk.flags}${m.lk.mmel.length ? ' + MMEL ' + m.lk.mmel.map(x => x.ref).join(', ') : ''}` : 'NOT FOUND IN DOC - MANUAL CHECK'}`, size: 7, hl: !ok }); }
   B1.push({ h: '3. OVERFLOWN FIRs' });
   B1.push({ p: firSeq.map(f => `${f.code}${f.state ? ' (' + f.state.split(',')[0] + ')' : ''}`).join(' -> '), bold: true });
   if (fpl.firs.length) B1.push({ p: `FPL EET/: ${fpl.firs.map(f => f.fir + ' ' + f.eet).join(' | ')}`, size: 6.5 });
   B1.push({ p: mocaU.length ? `MOCA > ${S.mocaHl} (${S.mocaHl * 100} FT): ${mocaU.length} LEGS HIGHLIGHTED - MAX MOCA ${mocaMax.v} (${(mocaMax.v * 100).toLocaleString('en-US')} FT) AT ${mocaMax.wpt} (${mocaMax.awy}). Check escape/drift-down routes.` : `NO NAV-LOG MOCA ABOVE ${S.mocaHl}.`, size: 6.8, hl: mocaU.length > 0, bold: mocaU.length > 0 });
+  if (oceanic.length) { const oc = oceanic[0]; B1.push({ p: `OCEANIC: OEP ${oc.oep} -> EXIT ${oc.exit} | ` + oc.legs.map(l => `${l.to} MT${l.mt} ${l.dist}NM`).join(' | ') + ' (boxed on nav log, verify vs CDU +/-2 DEG / +/-2 NM)', size: 6.5, bold: true, hl: true }); }
   if (fpl.item10) B1.push({ p: `FPL ITEM 10: ${fpl.item10} - decoded on FPL page (arrows)${fplRef ? ', Jeppesen General pages appended' : ''}.`, size: 6.3, color: 'grey' });
   B1.push({ h: '4. WEATHER & LIMITS SUMMARY' });
   const wcol = [44, 92, 70, 190, 143];
@@ -1010,10 +1110,22 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const inC = sig.res.filter(r => r.status === 'IN'), outC = sig.res.filter(r => r.status === 'OUT'), unk = sig.res.filter(r => r.status === 'UNKNOWN');
   for (const r of inC) B1.push({ p: `P.${r.page + 2}: VT ${fmtDZ(r.vt)} VALID ${fmtZ(r.f0)}-${fmtZ(r.f1)} -> ROUTE ${Math.round(r.d0)}-${Math.round(r.d1)} NM (${(r.d0 / core.gd).toFixed(2)}-${(r.d1 / core.gd).toFixed(2)}) CIRCLED${r.drawn ? '' : ' (ROUTE NOT DETECTED)'}`, size: 7 });
   B1.push({ p: `${inC.length} CHART(S) IN VALIDITY, ${outC.length} OUT OF VALIDITY${unk.length ? `, ${unk.length} VALID TIME UNREAD (SET IN APP)` : ''}. Validity = VT +/-${S.sigwxHalfValidity}H vs ETD-ETA; G/S = GD/TRIP.`, size: 7, hl: unk.length > 0 });
-  B1.push({ h: '6. MEL / VL / MMEL INDEX' });
-  const mcol = [80, 50, 300, 109];
+  B1.push({ h: '6. MEL / DDG / MMEL INDEX' });
+  const mcol = [70, 44, 300, 125];
   B1.push({ row: ['ITEM', 'TYPE', 'SUMMARY & OPS IMPACT', 'APPENDIX PAGE'], w: mcol, bold: true, size: 6.8 });
-  for (const m of melItems) B1.push({ row: [m.ref, m.lk?.type || '-', `${m.desc}${m.lk?.cat ? ' - CAT ' + m.lk.cat : ''}: ${m.lk?.remark || m.lk?.flags || ''} (${mtype || '?'} MEL)`, m.lk?.pages.length ? 'P.' + (T['MEL:' + m.ref] || '?') + ' (TAP)' : 'NOT FOUND IN DOC - MANUAL CHECK'], w: mcol, size: 6.5, link: 'MEL:' + m.ref });
+  for (const m of melItems) {
+    const ok = m.lk && m.lk.all.length;
+    let pg = 'NOT FOUND IN DOC - MANUAL CHECK';
+    if (ok) {
+      const parts = [];
+      if (T['MEL:' + m.ref]) parts.push(`${m.lk.type || 'MEL'} P.${T['MEL:' + m.ref]}`);
+      if (T['DDG:' + m.ref]) parts.push(`DDG P.${T['DDG:' + m.ref]}`);
+      if (T['CDL:' + m.ref]) parts.push(`CDL P.${T['CDL:' + m.ref]}`);
+      for (const x of m.lk.mmel) if (T[`MMEL:${m.ref}:${x.ref}`]) parts.push(`MMEL ${x.ref} P.${T[`MMEL:${m.ref}:${x.ref}`]}`);
+      pg = parts.join(' | ') + ' (TAP)';
+    }
+    B1.push({ row: [m.ref, m.lk?.type || '-', `${m.desc}${m.lk?.cat ? ' - CAT ' + m.lk.cat : ''}: ${m.lk?.remark || m.lk?.flags || ''} (${mtype || '?'} MEL)`, pg], w: mcol, size: 6.5, link: ok ? 'MEL:' + m.ref : null });
+  }
   if (!melItems.length) B1.push({ p: 'NO MEL ITEMS LISTED', size: 7 });
   B1.push({ h: '7. CRITICAL NOTAMs (IN EFFECT)' });
   for (const k of ['RWY', 'APPROACH', 'PERFORMANCE']) {
@@ -1042,11 +1154,13 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
 
   onProgress('Building PDF', 0.88);
   const appendix = [
-    { title: 'MEL / VL / MMEL APPENDIX', items: melAppendix },
-    { title: 'JEPPESEN STATE RULES / EMERGENCY APPENDIX', items: jeppAppendix },
-    { title: 'JEPPESEN GENERAL - ICAO FLIGHT PLAN CODES', items: fplAppendix },
+    { title: 'MEL / DDG / MMEL / CDL APPENDIX', outline: 'MEL / DDG / MMEL APPENDIX', items: melAppendix },
+    { title: 'JEPPESEN STATE RULES / EMERGENCY APPENDIX', outline: 'JEPPESEN STATE RULES', items: jeppAppendix },
+    { title: 'JEPPESEN GENERAL - ICAO FLIGHT PLAN CODES', outline: 'JEPPESEN GENERAL', items: fplAppendix },
   ];
-  const built = await buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix);
+  const srcOutline = await readOutline(doc).catch(() => []);
+  const built = await buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline);
+  try { await doc.destroy(); } catch (e) { }
   // verification
   const verify = {
     page1Fits: R.fit.every(f => f.ok), briefScale: R.fit.map(f => f.scale.toFixed(2)),
@@ -1058,6 +1172,6 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   onProgress('Done', 1);
   return {
     pdf: built.bytes, fileName: `${core.flt}_${core.date}_REVIEWED.pdf`,
-    report: { core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type, pages: m.lk?.pages.map(x => x + 1), cat: m.lk?.cat, remark: m.lk?.remark, flags: m.lk?.flags, melType: mtype })), notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
+    report: { core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
   };
 }
