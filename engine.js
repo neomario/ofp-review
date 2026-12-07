@@ -39,7 +39,8 @@ export async function extractPages(pdfjs, bytes, onProgress) {
     for (const i of tc.items) {
       if (!i.str || !i.str.trim()) continue;
       const h = Math.hypot(i.transform[2], i.transform[3]) || i.height || 8;
-      items.push({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h, vert: Math.abs(i.transform[1]) > Math.abs(i.transform[0]) });
+      const hd = Math.hypot(i.transform[0], i.transform[1]) || 1;
+      items.push({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h, vert: Math.abs(i.transform[1]) > Math.abs(i.transform[0]), dx: i.transform[0] / hd, dy: i.transform[1] / hd });
     }
     pages.push({ n, rot: p.rotate || 0, view: p.view, items, lines: buildLines(items) });
     p.cleanup();
@@ -88,6 +89,22 @@ function spanRect(L, c0, c1) {
   return [x0 - 0.5, L.y - L.h * 0.25, x1 + 0.5, L.y + L.h * 0.85];
 }
 const lineRect = L => spanRect(L, 0, L.text.length);
+/* rect (PDF user space) of a whole text item in any direction (rotated pages) */
+function itemRect(it) {
+  const dx = it.dx ?? 1, dy = it.dy ?? 0, ux = -dy, uy = dx;       // run direction and glyph "up"
+  const len = it.vert && !it.dx ? it.w : it.w;                       // pdf.js width is along the run
+  const pts = [[0, -0.25], [len, -0.25], [0, 0.85], [len, 0.85]].map(([a, u]) => [it.x + dx * a + ux * u * it.h, it.y + dy * a + uy * u * it.h]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return [Math.min(...xs) - 0.5, Math.min(...ys) - 0.5, Math.max(...xs) + 0.5, Math.max(...ys) + 0.5];
+}
+/* annotation text placed horizontally for the reader, at the bottom-left of the page as displayed */
+function noteBottomLeft(A, p, s, size = 8) {
+  const [, , W, H] = p.view, r = ((p.rot || 0) % 360 + 360) % 360;
+  if (r === 90) A.text(p.n, W - 22, 30, s, size, true, 90);
+  else if (r === 270) A.text(p.n, 22, H - 30, s, size, true, -90);
+  else if (r === 180) A.text(p.n, W - 30, H - 22, s, size, true, 180);
+  else A.text(p.n, 30, 22, s, size);
+}
 const pageText = p => p.lines.map(l => l.text).join('\n');
 
 /* ---------------- annotation collector ---------------- */
@@ -270,7 +287,7 @@ function parseNavlog(pages) {
       const mm = b.match(/^(\s*)(\d{3})(?=\s|$)/);
       if (mm) moca.push({ v: +mm[2], page: p.n, L: L[i + 1], c0: mm[1].length, c1: mm[1].length + 3, wpt: wpt.replace(/\/.*$/, ''), awy: m1[0], accd });
       if (firM) {
-        const code = (a.match(/\s([A-Z]{4})\s+(?:\d{3}|CLB|DSC)/) || [])[1] || '';
+        const code = (a.match(/\s([A-Z]{4})[FU]?\s+(?:\d{3}|CLB|DSC)/) || [])[1] || '';   // OBBBF / OMAEU: FIR / UIR suffix
         firs.push({ code, name: firM[1].trim().split(/\s{2,}/).pop(), accd, page: p.n, L1: L[i], L2: L[i + 1] });
       }
     }
@@ -347,12 +364,14 @@ function windCheck(w, rwys, rwycc, S) {
   return { st: 'IN', ...best };
 }
 
+// weather groups that can stand alone on a wrapped TAF line and look like an ICAO code
+const WX_WORD = /^(?:SHSN|SHRA|SHGS|SHGR|SHPL|TSRA|TSGR|TSSN|TSGS|FZRA|FZDZ|FZFG|BCFG|MIFG|PRFG|BLSN|DRSN|BLDU|DRDU|BLSA|DRSA|VCSH|VCTS|VCFG|VCBL|RASN|SNRA|DZRA|RADZ|SNSG|NOSIG|BECMG|TEMPO|CAVOK|NSC|NCD|NSW|PROB|AUTO|SPECI|METAR|TAF|RMK|NIL)$/;
 function parseMet(pages, core, apList, A, rwyccMap, S) {
   const blocks = {}; let cur = null;
   const metPages = pages.filter(p => /^Dispatch MET/.test(p.lines[0]?.text || '') || p.lines.filter(l => /^(SA|FT|METAR|TAF) \d{6}Z/.test(l.text)).length >= 2);
   for (const p of metPages) {
     for (const L of p.lines) {
-      const h = L.text.match(/^([A-Z]{4}) -[A-Z0-9]{3} - (.+)$/) || L.text.match(/^([A-Z]{4})()\s*$/);
+      const h = L.text.match(/^([A-Z]{4}) -[A-Z0-9]{3} - (.+)$/) || (!WX_WORD.test(L.text.trim()) && L.text.match(/^([A-Z]{4})()\s*$/));
       if (h) {
         const key = h[1];
         cur = (blocks[key] ??= { icao: key, name: (h[2] || '').trim(), rwys: [], reports: [], headers: [] });
@@ -703,8 +722,30 @@ function checkRaim(pages, A) {
   return { found, alerts };
 }
 function checkFuelStats(pages, A) {
+  const kg = v => +String(v).replace(/[',\s]/g, '');
   for (const p of pages) {
-    const t = pageText(p);
+    // rotated (landscape) pages have no horizontal lines: fall back to the raw text items
+    const t = pageText(p) || p.items.map(i => i.s).join('\n');
+    // company "Fuel Efficiency Briefing Page": delta burn (actual - plan) per flight segment
+    if (/Fuel Efficiency Briefing|DELTA FUEL BURN/i.test(t)) {
+      if (!/DELTA FUEL BURN|FLIGHT SEGMENTS/i.test(t)) continue;          // the map-only second page
+      const rxV = /^\(?[+-]?\d[\d']*(?:\.\d+)?\s?(?:kg|NM|min|%)\)?$/i;
+      for (const it of p.items) if (rxV.test(it.s.trim())) A.hl(p.n, itemRect(it));
+      const mean = t.match(/Mean \(last (\d+) days\):\s*([+-]?[\d']+)\s*kg/i);
+      const tot = t.match(/([+-]?[\d']+)\s?kg\s*\(([+-]?[\d.]+)%\)/i);
+      const extra = t.match(/Average Extra Fuel at Departure:\s*([\d']+)\s*kg/i);
+      const touched = (t.match(/Touched Discretionary Fuel:\s*(\d+(?:\.\d+)?)\s*%/i) || [])[1];
+      const m30 = mean ? kg(mean[2]) : null, tv = tot ? kg(tot[1]) : null;
+      const parts = [];
+      if (m30 != null) parts.push(`DELTA BURN (ACT-PLN) ${mean[1]}D MEAN ${m30 >= 0 ? '+' : ''}${m30} KG`);
+      if (tv != null) parts.push(`SEGMENT TOTAL ${tv >= 0 ? '+' : ''}${tv} KG (${tot[2]}%)`);
+      if (extra) parts.push(`AVG EXTRA AT DEP ${kg(extra[1])} KG${touched != null ? `, DISC FUEL USED ${touched}%` : ''}`);
+      const ref = m30 ?? tv ?? 0;
+      const verdict = ref > 300 ? 'BURN ABOVE PLAN - CONSIDER EXTRA FUEL' : ref < -300 ? 'BURN BELOW PLAN - NO EXTRA FUEL INDICATED' : 'BURN CLOSE TO PLAN';
+      const note = (parts.length ? parts.join(' | ') + ' -> ' : '') + verdict;
+      noteBottomLeft(A, p, note, 8);
+      return { found: true, avg: ref, n: 0, note, page: p.n };
+    }
     if (!/FUEL STATISTIC|HISTORICAL FUEL|FUEL HISTORY|BURN STATISTIC/i.test(t)) continue;
     const vals = [];
     for (const L of p.lines) for (const m of L.text.matchAll(/(?<![\w\/])[+-]\d{2,5}\b/g)) { vals.push(+m[0]); A.hl(p.n, spanRect(L, m.index, m.index + m[0].length)); }
