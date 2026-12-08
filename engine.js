@@ -4,10 +4,12 @@
 
 import { annotateFpl } from './fpl.js';
 import { lookupMel as lookupMelX, melSection, readRevision } from './mel.js';
-import { annotateOceanic } from './oceanic.js';
+import { annotateOceanic, OCEANIC_FIXES } from './oceanic.js';
 export { melSection, readRevision };
 
 const RED = [0.85, 0, 0];
+const HL_COLORS = { y: [1, 1, 0], o: [1, 0.55, 0], r: [1, 0.2, 0.2], g: [0.45, 0.95, 0.25], b: [0.6, 0.82, 0.98] };
+const GREEN_TX = [0, 0.55, 0.15];
 const MON = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
 const MONN = Object.keys(MON);
 const pad2 = n => String(n).padStart(2, '0');
@@ -110,10 +112,11 @@ const pageText = p => p.lines.map(l => l.text).join('\n');
 /* ---------------- annotation collector ---------------- */
 class Ann {
   constructor() { this.list = []; this.hlKeys = new Set(); }
-  hl(page, r) {
-    if (!r) return; const k = page + ':' + r.map(v => Math.round(v)).join(',');
+  // c: highlight colour key (HL_COLORS): y yellow (default), o orange, r red, g green, b light blue
+  hl(page, r, c = 'y') {
+    if (!r) return; const k = page + ':' + c + ':' + r.map(v => Math.round(v)).join(',');
     if (this.hlKeys.has(k)) return; this.hlKeys.add(k);
-    this.list.push({ t: 'hl', page, r });
+    this.list.push({ t: 'hl', page, r, c });
   }
   hlMatch(p, L, rx) {
     const g = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : rx.flags + 'g');
@@ -122,6 +125,9 @@ class Ann {
     return n;
   }
   text(page, x, y, s, size = 7, bold = true, rot = 0) { this.list.push({ t: 'tx', page, x, y, s, size, bold, rot }); }
+  ctext(page, x, y, s, size, color, bold = true) { this.list.push({ t: 'tx', page, x, y, s, size, bold, rot: 0, color }); }
+  // filled / outlined rectangle (MEL buttons); colours are rgb arrays
+  rect(page, r, fill, stroke, lw = 1) { this.list.push({ t: 'rc', page, r, fill, stroke, lw }); }
   rightOf(p, r, s, size = 7, bold = true) {
     // r in user space (rot 0 pages)
     const w = s.length * size * 0.56;
@@ -228,41 +234,140 @@ function parseCore(pages) {
   };
 }
 
-/* ---------------- Plan page highlights (sample template) ---------------- */
-const P1_RX = [
-  /^TK\d+/, /\b\d{2}[A-Z]{3}\d{2}\(S\)/, /\b[A-Z]{4}\/[A-Z]{3}\b/, /\b\d{4}\/P\d{2}\.\d{2}/, /FC VALID \d{6} TO \d{6}/,
-  /PLN ID \d+/, /\b[A-Z0-9]{5}\/[A-Z]{4}\b/, /BLK:\d{4}/, /ETD:\S+/, /ETA:\S+/, /^CS:\S+\s+\S+/,
-  /^T\/O ALTN ROUTE .*/, /^[A-Z]{4}\/[A-Z]{3}\s+\d+\s+\d+\s+\d{2}:\d{2}/, /^DEST ALTN2? ROUTE .*/, /THIS LOG INCORPORATES .*? RULE/,
-  /GCD \d+\s+GD \d+/, /W\/C [PM]\d+/, /MAXS \S+/, /COLDEST TEMP \S+ AT \S+/, /^ERA [A-Z]{4}/,
-  /^(?:TRIP|CONT%?\d*|ALTN \([A-Z]{4}\)|FINAL RESERVE|ETOPS\/ADDNL|DISP\.EXT\.|TAXI|APU|DISCRETIONARY FUEL|REQUIRED FOB|TANKERING|TOTAL RAMP FOB)\s+\d+\s+\d{2}:\d{2}/,
-  /\b(?:EZFW|ETOW|ELDW|REMF):\s+\d+/, /\bM(?:ZFW|TOW|LDW):\(S\)\s+\d+/, /MIN DIV:\s+\d+/, /LDG ELEV:\S+/, /PRF FACTOR%:\S+/, /TROPO:\d+/,
-  /\b[A-Z]{4}(?: \([A-Z]\))?\s+\d+\s+\d{2}:\d{2}\s+\d+\s+\d+\s*$/, /[+-]\d+KGS/, /[+-]\d{2}:\d{2}/, /DISP\.EXT1:.*?\d+\s+\d+M/,
+/* ---------------- Plan page highlights ---------------- */
+// Page 1 follows Emre's marked-up sample (TK298 03DEC26): values yellow, labels light blue, MAXS / RT orange,
+// ERA green, highest flight level red, extra-fuel rows orange when > 0; red notes for FC validity, TAXI+APU
+// and REMF - MIN DIV. Each rule: [regex with groups, colour per group ('' = skip)].
+const P1_RULES = [
+  [/^(TK\d+)\s+(\d{2}[A-Z]{3}\d{2})\(S\)/, ['y', 'y']],
+  [/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/P/, ['y']],
+  [/(FC VALID \d{6} TO \d{6})/, ['y']],
+  [/^CS:(\S+\s+\S+)/, ['y']],
+  [/^(PLN ID) (\d+)\s+([A-Z0-9]{4,6})\//, ['b', 'y', 'y']],
+  [/(BLK:)(\d{4})/, ['b', 'y']],
+  [/^CI (\d+)/, ['y']],
+  [/ETD:\d{2}[A-Z]{3}\/(\d{4})(?:\s+(\d+))?/, ['y', 'y']],
+  [/ETA:\d{2}[A-Z]{3}\/(\d{4})/, ['y']],
+  [/^(MEL\/CDL ITEMS:)\s*(\S.*\S)?/, ['b', 'y']],
+  [/^(DEST ALTN2?)\b.*?\s([A-Z]{4})\s*$/, ['y', 'y']],
+  [/^(DEST ALTN2?)\b/, ['y']],
+  [/^(T\/O ALTN)\b.*?\s([A-Z]{4})\s*$/, ['y', 'y']],
+  [/(GD \d+)/, ['y']], [/(W\/C [PM]\d+)/, ['y']], [/(MNPS MACH M?[\d.]+)/, ['y']],
+  [/MAXS (\S+)/, ['o']], [/\b(RT \S+ VIA .*\S)/, ['o']],
+  [/^(ERA [A-Z]{4})/, ['g']],
+  [/^(TRIP)\s+(\d+)\s+(\d{2}:\d{2})/, ['y', 'y', 'y']],
+  [/^(CONT\S*(?: \S+)?)\s+(\d+)\s+(\d{2}:\d{2})/, ['y', 'y', 'y']],
+  [/^(TOTAL RAMP FOB)\s+(\d+)\s+(\d{2}:\d{2})/, ['b', 'y', 'y']],
+  [/PAYLOAD:\s+(\d+)/, ['y']], [/(EZFW:)\s+(\d+)/, ['b', 'y']], [/ETOW:\s+(\d+)/, ['y']], [/ELDW:\s+(\d+)/, ['y']],
+  [/MZFW:\(S\)\s+(\d+)/, ['y']], [/MTOW:\(S\)\s+(\d+)/, ['y']], [/MLDW:\(S\)\s+(\d+)/, ['y']],
+  [/REMF:\s+(\d+)/, ['y']], [/MIN DIV:\s+(\d+)/, ['y']],
+  [/LDG ELEV:(\S+)/, ['y']], [/(PRF FACTOR%:\S+)/, ['y']], [/(CI: \d+)/, ['y']], [/(TROPO:\d+)/, ['y']],
+  [/\s([A-Z]{4}(?: \([A-Z]\))?)\s+\d+\s+\d{2}:\d{2}\s+\d+\s+\d+\s*$/, ['y']],
+  [/(?:DISP\.EXT\d:|DISC\.EXT:)(\S.*\S)\s*$/, ['y']],
+  [/(DISP\.:)\s*\d+/, ['b']],
 ];
-function highlightPlanPages(pages, A, core) {
-  for (const p of pages) {
-    const t = pageText(p);
-    if (/OPERATIONAL FLIGHT PLAN PAGE 1\//.test(t)) {
-      let block = null;
-      for (const L of p.lines) {
-        if (/^ADD INFO\/REMARKS:/.test(L.text)) { block = 'add'; continue; }
-        if (/^DEST ROUTE TEXT:/.test(L.text)) { block = 'route'; continue; }
-        if (/^T\/O ALTN ROUTE/.test(L.text)) block = null;
-        if (block && L.text.trim()) A.hl(p.n, lineRect(L));
-        for (const rx of P1_RX) A.hlMatch(p, L, rx);
-        if (/^T\/O ALTN ROUTE/.test(L.text) && core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute)
-          A.text(p.n, L.items[0].x, L.y - 31, `T/O ALTN MISMATCH: ROUTE TO ${core.toAltRoute} vs LABEL ${core.toAltLabel} - MANUAL CHECK`, 6.5);
-        if (/ETD:/.test(L.text) && +core.etd !== +core.std) {
-          const m = L.text.indexOf('ETD:');
-          A.rightOf(p, spanRect(L, m, m + 14), `DELAY: STD ${fmtZ(core.std)} -> ETD ${fmtZ(core.etd)}`, 6.5);
-        }
+// highlight capture groups of rx on line L with the given colours
+function hlGroups(A, p, L, rx, colors) {
+  const m = new RegExp(rx.source, rx.flags.replace('g', '') + 'd').exec(L.text);
+  if (!m) return null;
+  colors.forEach((c, i) => { const ix = m.indices[i + 1]; if (c && ix) A.hl(p.n, spanRect(L, ix[0], ix[1]), c); });
+  return m;
+}
+const FL_TOK = /^F\d{3}$/, SPD_TOK = /^(?:S\d{4}|M\d{3}|N\d{4}|K\d{4})$/;
+function markPage1(p, A, core) {
+  let block = null;
+  const routeLines = [];
+  for (const L of p.lines) {
+    const t = L.text;
+    if (/^ADD INFO\/REMARKS:/.test(t)) { block = 'add'; continue; }
+    if (/^DEST ROUTE TEXT:/.test(t)) { block = 'route'; continue; }
+    if (/^(?:T\/O ALTN ROUTE|DEST ALTN|RTNG:)/.test(t)) block = null;
+    if (/^MEL\/CDL ITEMS:/.test(t)) block = 'mel';
+    else if (block === 'mel' && t.trim()) A.hl(p.n, lineRect(L));          // MEL / CDL items listed on page 1
+    if (block === 'route' && t.trim()) routeLines.push(L);
+    // ETOPS / EDTO statement anywhere on the page (not the fuel row)
+    if (/\b(?:ETOPS|EDTO)\b/.test(t) && !/^ETOPS\/ADDNL/.test(t)) A.hl(p.n, lineRect(L));
+    for (const [rx, cols] of P1_RULES) hlGroups(A, p, L, rx, cols);
+    // extra fuel rows: whole row orange when > 0
+    const xf = t.match(/^(ETOPS\/ADDNL|DISP\.EXT\.|DISCRETIONARY FUEL|TANKERING)\s+(\d+)\s+(\d{2}:\d{2})/);
+    if (xf && +xf[2] > 0) A.hl(p.n, spanRect(L, 0, xf[0].length), 'o');
+    // TAXI + APU
+    if (/^APU\s+\d+/.test(t) && core.fuel.TAXI && core.fuel.APU) A.ctext(p.n, spanRect(L, 0, 3)[2] + 8, L.y, `TAXI+APU ${core.fuel.TAXI.kg + core.fuel.APU.kg} KG`, 6.5, RED);
+    // REMF - MIN DIV, and how many minutes of fuel that is (final reserve rate, rounded down)
+    if (/FMS INIT LOAD:/.test(t)) {
+      const all = pageText(p), remf = +(all.match(/REMF:\s+(\d+)/) || [])[1], md = +(all.match(/MIN DIV:\s+(\d+)/) || [])[1];
+      const fr = core.fuel['FINAL RESERVE'];
+      if (remf && md) {
+        const d = remf - md, frMin = fr ? (+fr.t.slice(0, 2)) * 60 + (+fr.t.slice(3)) : 30;
+        const min = fr?.kg ? Math.floor(frMin * d / fr.kg) : null;
+        const k = t.indexOf('FMS INIT LOAD:'), r = spanRect(L, k, k + 14);
+        A.ctext(p.n, r[2] + 6, L.y, d >= 0 ? `REMAINING FUEL ${d} KG${min != null ? ` (${min} MIN)` : ''}` : `REMF BELOW MIN DIV BY ${-d} KG`, 6.5, RED);
       }
     }
+    // FC VALID must cover the whole flight
+    const fc = t.match(/FC VALID (\d{2})(\d{2})(\d{2}) TO (\d{2})(\d{2})(\d{2})/);
+    if (fc && core.std) {
+      const ref = core.std;
+      const mk = (d, h, m) => { const x = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), +d, +h, +m)); if (x - ref > 15 * 24 * H) x.setUTCMonth(x.getUTCMonth() - 1); if (ref - x > 15 * 24 * H) x.setUTCMonth(x.getUTCMonth() + 1); return x; };
+      const f0 = mk(fc[1], fc[2], fc[3]), f1 = mk(fc[4], fc[5], fc[6]);
+      const s0 = new Date(Math.min(+core.std, +(core.etd || core.std))), s1 = new Date(Math.max(+(core.sta || 0), +(core.eta || 0)));
+      const ok = f0 <= s0 && f1 >= s1;
+      const k = t.indexOf('FC VALID'), r = spanRect(L, k, k + 8);
+      A.ctext(p.n, r[0], L.y - 9, ok ? 'VALID' : `INVALID - FLIGHT ${fmtZ(s0)}-${fmtZ(s1)}`, 7, ok ? GREEN_TX : RED);
+    }
+    if (/^T\/O ALTN ROUTE/.test(t) && core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute)
+      A.text(p.n, L.items[0].x, L.y - 31, `T/O ALTN MISMATCH: ROUTE TO ${core.toAltRoute} vs LABEL ${core.toAltLabel} - MANUAL CHECK`, 6.5);
+    if (/ETD:/.test(t) && +core.etd !== +core.std) {
+      const m = t.indexOf('ETD:');
+      A.rightOf(p, spanRect(L, m, m + 14), `DELAY: STD ${fmtZ(core.std)} -> ETD ${fmtZ(core.etd)}`, 6.5);
+    }
+  }
+  // route text: runway+SID, STAR+runway, levels (first FL yellow, highest FL red), speeds
+  const toks = [];
+  for (const L of routeLines) for (const m of L.text.matchAll(/[^\s\/]+/g)) toks.push({ L, s: m[0], c0: m.index, c1: m.index + m[0].length });
+  const lvl = toks.filter(x => /^F\d{3}\b/.test(x.L.text));
+  const rte = toks.filter(x => !/^F\d{3}\b/.test(x.L.text));
+  for (const x of [...rte.slice(0, 2), ...rte.slice(-2)]) A.hl(p.n, spanRect(x.L, x.c0, x.c1));
+  const fls = lvl.filter(x => FL_TOK.test(x.s));
+  if (fls.length) {
+    const max = Math.max(...fls.map(x => +x.s.slice(1)));
+    A.hl(p.n, spanRect(fls[0].L, fls[0].c0, fls[0].c1), +fls[0].s.slice(1) === max ? 'r' : 'y');
+    for (const x of fls) if (+x.s.slice(1) === max) A.hl(p.n, spanRect(x.L, x.c0, x.c1), 'r');
+  }
+  for (const x of lvl) if (SPD_TOK.test(x.s)) A.hl(p.n, spanRect(x.L, x.c0, x.c1));
+  return rte;
+}
+// oceanic crossing on page 1: every point from the oceanic entry to the exit, orange
+const COORD_TOK = /^(?:\d{2,4}[NS]\d{0,5}[EW]?|\d{4}[NS]|H\d{3}|[NS]\d{2,4}[EW]\d{3,5}|NAT[A-Z])$/;
+function markRouteOceanic(p, rte, oceanic, A, known = new Set()) {
+  if (!rte?.length) return;
+  const names = rte.map(x => x.s);
+  let i0 = -1, i1 = -1;
+  const oc = oceanic?.[0];
+  if (oc) { i0 = names.indexOf(oc.oep); i1 = names.lastIndexOf(oc.exit); }
+  if (i0 < 0 || i1 < i0) {
+    const ci = names.map((s, i) => COORD_TOK.test(s) ? i : -1).filter(i => i >= 0);
+    if (!ci.length) return;
+    i0 = ci[0]; i1 = ci[ci.length - 1];
+    // widen to the named entry / exit fixes next to the first and last coordinates
+    const fix = s => /^[A-Z]{5}$/.test(s) || known.has(s);
+    for (let k = i0 - 1; k >= Math.max(0, i0 - 3); k--) if (fix(names[k])) { i0 = k; break; }
+    for (let k = i1 + 1; k <= Math.min(names.length - 1, i1 + 3); k++) if (fix(names[k])) { i1 = k; break; }
+  }
+  for (let k = i0; k <= i1; k++) { const x = rte[k]; if (/^(?:DCT|[A-Z]{1,2}\d{1,4}[A-Z]?)$/.test(x.s) && !COORD_TOK.test(x.s)) continue; A.hl(p.n, spanRect(x.L, x.c0, x.c1), 'o'); }
+}
+function highlightPlanPages(pages, A, core) {
+  let rte = null, p1 = null;
+  for (const p of pages) {
+    const t = pageText(p);
+    if (/OPERATIONAL FLIGHT PLAN PAGE 1\//.test(t)) { p1 = p; rte = markPage1(p, A, core); }
     if (/\(FPL-/.test(t)) for (const L of p.lines)
       if (/^\*FILED\*|^-[A-Z0-9]{4}\/[A-Z]-|^-PBN\/|^-STD-|^-[A-Z]{4}\d{4}\b/.test(L.text)) A.hl(p.n, lineRect(L));
     if (/AIRPORT LIST - SUITABILITY TIMES/.test(t)) for (const L of p.lines) A.hlMatch(p, L, /\b\d{4}-\d{4}\b/);
     if (/WX WINDOW|SUITABILITY/.test(t) && !/AIRPORT LIST/.test(t)) for (const L of p.lines) if (/WX WINDOW|ETP|EEP|EXP|TERRAIN/.test(t)) A.hlMatch(p, L, /\b\d{4}-\d{4}\b/);
     if (/^Plan ID \d/m.test(t)) for (const L of p.lines) A.hlMatch(p, L, /^Plan ID \d+/);
   }
+  return { p1, rte };
 }
 
 /* ---------------- nav log ---------------- */
@@ -599,7 +704,7 @@ function parseMel(pages) {
   for (const p of pages) {
     if ((p.lines[0]?.text || '').trim() !== 'MEL') continue;
     for (const L of p.lines) {
-      const m = L.text.match(/^(\d{2}-\d{2}-\d{2}(?:-\d{2})?)\s+(.+?)\s*$/);
+      const m = L.text.match(/^(\d{2}-\d{2}-\d{2}(?:-\d{2})?[A-Z]?)\s+(.+?)\s*$/);   // 25-25-02-02B: sub-item letter
       if (m) items.push({ ref: m[1], desc: m[2].replace(/\s{2,}/g, ' '), p, L });
     }
   }
@@ -905,8 +1010,9 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
   const red = rgb(...RED), blue = rgb(0.13, 0.36, 0.75);
   for (const a of A.list) {
     const pg = out.getPage(NB + a.page - 1);
-    if (a.t === 'hl') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], color: rgb(1, 1, 0), opacity: 0.35, blendMode: BlendMode.Multiply });
-    else if (a.t === 'tx') pg.drawText(WIN(a.s), { x: a.x, y: a.y, size: a.size, font: a.bold ? fB : fR, color: red, rotate: degrees(a.rot || 0) });
+    if (a.t === 'hl') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], color: rgb(...(HL_COLORS[a.c] || HL_COLORS.y)), opacity: a.c && a.c !== 'y' ? 0.5 : 0.35, blendMode: BlendMode.Multiply });
+    else if (a.t === 'tx') pg.drawText(WIN(a.s), { x: a.x, y: a.y, size: a.size, font: a.bold ? fB : fR, color: a.color ? rgb(...a.color) : red, rotate: degrees(a.rot || 0) });
+    else if (a.t === 'rc') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], ...(a.fill ? { color: rgb(...a.fill) } : {}), ...(a.stroke ? { borderColor: rgb(...a.stroke), borderWidth: a.lw } : {}) });
     else if (a.t === 'li') pg.drawLine({ start: { x: a.x1, y: a.y1 }, end: { x: a.x2, y: a.y2 }, thickness: a.w, color: red });
     else if (a.t === 'el') pg.drawEllipse({ x: a.cx, y: a.cy, xScale: a.rx, yScale: a.ry, rotate: degrees(a.rotDeg || 0), borderColor: red, borderWidth: 2.5, opacity: 0, borderOpacity: 1 });
     else if (a.t === 'bx') pg.drawRectangle({ x: a.r[0], y: a.r[1], width: a.r[2] - a.r[0], height: a.r[3] - a.r[1], borderColor: blue, borderWidth: 1.3 });
@@ -923,7 +1029,7 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
     jobs.set(it.key + '#' + pi, s);
     if (s) left[s.key] = (left[s.key] || 0) + 1;
   }
-  const docCache = {};
+  const docCache = {}, backLinks = [];
   for (const sec of appendix) {
     if (!sec.items.length) continue;
     const dv = out.addPage([595, 842]);
@@ -942,8 +1048,15 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
         const [cp] = await out.copyPages(lib, [s.idx]);
         out.addPage(cp);
         if (--left[s.key] === 0) delete docCache[s.key];
-        const P = out.getPage(out.getPageCount() - 1); const { height } = P.getSize();
+        const P = out.getPage(out.getPageCount() - 1); const { width, height } = P.getSize();
         P.drawText(WIN(`${it.tag} - SRC P.${pi + 1}`), { x: 20, y: height - 14, size: 8, font: fB, color: red });
+        if (it.back != null) {
+          // large "back" button, top right, returns to the OFP page the item came from
+          const bw = 120, bh = 24, bx = width - bw - 14, by = height - bh - 6;
+          P.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(0.13, 0.36, 0.75) });
+          P.drawText(WIN(it.backLabel || '<< BACK TO OFP'), { x: bx + 10, y: by + 8, size: 9, font: fB, color: rgb(1, 1, 1) });
+          backLinks.push({ pg: P, r: [bx, by, bx + bw, by + bh], to: NB + it.back - 1 });
+        }
       }
     }
     secPages.push({ title: sec.outline || sec.title, page: divIdx, children: oItems });
@@ -960,6 +1073,7 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
   const links = [];
   for (const a of A.list) if (a.t === 'ln' && targets[a.key] != null) { linkTo(out.getPage(NB + a.page - 1), a.r, targets[a.key]); links.push({ from: NB + a.page, to: targets[a.key] + 1, key: a.key }); }
   for (const l of brief.links || []) if (targets[l.key] != null) { linkTo(out.getPage(l.page), l.r, targets[l.key]); links.push({ from: l.page + 1, to: targets[l.key] + 1, key: l.key }); }
+  for (const b of backLinks) { linkTo(b.pg, b.r, b.to); links.push({ from: 0, to: b.to + 1, key: 'BACK' }); }
   // bookmarks: briefing, the OFP's own bookmarks (kept, shifted), added sections
   const shift = list => list.map(o => ({ title: o.title, page: o.page != null ? NB + o.page : null, children: shift(o.children || []) }));
   let ofpItems = shift(srcOutline || []);
@@ -1017,6 +1131,51 @@ function makeBrief(R) {
 }
 
 /* ---------------- main ---------------- */
+/* MEL page: one row per item in the free space under the list, with large buttons to the appendix pages.
+   Replaces the small [CLICK] tags that ran off the page and overlapped. */
+function drawMelPanels(items, mtype, A) {
+  const BLUE = [0.13, 0.36, 0.75], LBLUE = [0.92, 0.95, 1], GREY = [0.35, 0.35, 0.35], BLACK = [0, 0, 0], PINK = [1, 0.93, 0.93];
+  const byPage = new Map();
+  for (const it of items) { if (!byPage.has(it.p.n)) byPage.set(it.p.n, []); byPage.get(it.p.n).push(it); }
+  for (const [n, list] of byPage) {
+    const p = list[0].p, [, , W] = p.view;
+    const lowest = Math.min(...p.lines.map(l => l.y));
+    const top = lowest - 22, bottom = 30, X0 = 26, X1 = W - 26;
+    const avail = top - bottom - 18;
+    const rowH = Math.max(18, Math.min(40, avail / list.length));
+    A.ctext(n, X0, top, `MEL / DDG / MMEL / CDL - TAP A BUTTON TO OPEN THE PAGE (${mtype || '?'} MEL)`, 9, RED);
+    let y = top - 8;
+    list.forEach((it, k) => {
+      const y1 = y, y0 = y - rowH + 3;
+      const found = it.btns.length > 0;
+      A.rect(n, [X0, y0, X1, y1], found ? null : PINK, found ? [0.75, 0.75, 0.75] : RED, found ? 0.6 : 1.2);
+      // item: index badge on the list line and in the row
+      const fs = rowH >= 28 ? 9.5 : 8;
+      A.ctext(n, X0 + 6, y1 - fs - 3, `${k + 1}. ${it.ref}`, fs, BLACK);
+      const r0 = lineRect(it.L); if (r0) A.ctext(n, Math.min(r0[2] + 3, W - 16), it.L.y + 1, `${k + 1}`, 8, RED);
+      const lk = it.lk;
+      const info = found ? `${(it.desc || '').slice(0, 46)}${lk.cat ? '  CAT ' + lk.cat : ''} ${lk.flags || ''}`.trim() : 'NOT FOUND IN MEL / DDG - MANUAL CHECK';
+      if (rowH >= 24) A.ctext(n, X0 + 6, y0 + 4, info, 6.5, found ? GREY : RED, !found);
+      else A.ctext(n, X0 + 92, y1 - fs - 3, info.slice(0, 40), 6.5, found ? GREY : RED, !found);
+      // buttons, right aligned
+      const bw = 66, gap = 5, bh = rowH - 9;
+      let bx = X1 - 4 - bw;
+      const btns = it.btns.slice(0, 4);
+      for (let j = btns.length - 1; j >= 0; j--) {
+        const b = btns[j], r = [bx, y0 + 3, bx + bw, y0 + 3 + bh];
+        A.rect(n, r, LBLUE, BLUE, 1.2);
+        if (bh >= 18) { A.ctext(n, bx + 6, r[3] - 10, b.label, 8.5, BLUE); A.ctext(n, bx + 6, r[1] + 4, b.sub.slice(0, 14), 6.5, BLUE); }
+        else A.ctext(n, bx + 4, r[1] + (bh - 6) / 2, `${b.label} ${b.sub}`.slice(0, 16), 6.5, BLUE);
+        A.link(n, r, b.key);
+        bx -= bw + gap;
+      }
+      // the item reference on the list line opens its main page too
+      if (found && r0) A.link(n, [r0[0], r0[1], r0[0] + (r0[2] - r0[0]) * Math.min(1, (it.ref.length + 1) / Math.max(1, it.L.text.length)), r0[3]], it.btns[0].key);
+      y -= rowH;
+    });
+  }
+}
+
 export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settings = {}, overrides = {}, onProgress = () => { } }) {
   const S = { ...DEFAULT_SETTINGS, ...settings, wind: { ...DEFAULT_SETTINGS.wind, ...(settings.wind || {}) } };
   onProgress('Reading OFP', 0.02);
@@ -1026,7 +1185,7 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const nav = parseNavlog(pages);
   const apList = parseAirportList(pages, core);
   onProgress('Highlighting plan', 0.35);
-  highlightPlanPages(pages, A, core);
+  const P1 = highlightPlanPages(pages, A, core);
   for (const f of nav.firRows) {
     const p = pages[f.page - 1];
     const ci = f.code ? f.L1.text.search(new RegExp('\\b' + f.code + '\\b')) : -1;
@@ -1042,7 +1201,8 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const mocaMax = mocaU.reduce((a, m) => (!a || m.v > a.v ? m : a), null);
   const fplRef = lib.fplRef?.pages?.length ? lib.fplRef : null;
   const fpl = annotateFpl(pages, A, { lineRect, spanRect, refKey: fplRef ? 'FPL:GEN' : null });
-  const oceanic = annotateOceanic(nav, pages, A, { spanRect });
+  const oceanic = annotateOceanic(nav, pages, A, { spanRect, known: OCEANIC_FIXES });
+  if (P1.p1) markRouteOceanic(P1.p1, P1.rte, oceanic, A, OCEANIC_FIXES);
   for (const p of pages) for (const L of p.lines) if (/^\S+\s+(?:EEP|ETP|EXP)\d/.test(L.text) && p.lines.some(l => /^AWY\s+WPT/.test(l.text))) A.hl(p.n, lineRect(L));
 
   onProgress('NOTAMs', 0.45);
@@ -1059,28 +1219,22 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const melAppendix = [];
   for (const it of melItems) {
     A.hl(it.p.n, lineRect(it.L));
-    const r = lineRect(it.L);
-    let tx = r[2] + 8;
     const lk = it.lk;
-    if (!lk || !lk.all.length) { A.text(it.p.n, tx, it.L.y, `[${mtype ? mtype + ' MEL ' : ''}NOT FOUND IN DOC - MANUAL CHECK]`, 7.5); continue; }
-    const tag = (label, key, pgs, outline, divLabel) => {
+    it.btns = [];
+    if (!lk || !lk.all.length) continue;
+    const add = (label, sub, key, pgs, outline, divLabel) => {
       if (!pgs.length) return;
-      const s = `[${label} - CLICK]`;
-      A.text(it.p.n, tx, it.L.y, s, 8);
-      const w = s.length * 8 * 0.6;
-      A.link(it.p.n, [tx - 1, it.L.y - 2, tx + w + 1, it.L.y + 8], key);
-      melAppendix.push({ key, label: divLabel, tag: label + ' ' + it.ref, pages: pgs, src: melLib.src, outline });
-      tx += w + 6;
+      it.btns.push({ label, sub, key });
+      melAppendix.push({ key, label: divLabel, tag: label + ' ' + it.ref, pages: pgs, src: melLib.src, outline, back: it.p.n, backLabel: '<< BACK TO MEL' });
     };
     const main = lk.type || 'MEL';
     const mainPgs = lk.refs.mel.length ? lk.refs.mel : lk.refs.ddg.length ? lk.refs.ddg : lk.refs.cdl;
-    tag(main, 'MEL:' + it.ref, mainPgs, `${it.ref} ${it.desc} - ${main}`, `${it.ref}  ${it.desc}  -> ${mtype} ${main} p.${rng(mainPgs)}`);
-    if (lk.refs.mel.length) tag('DDG', 'DDG:' + it.ref, [...lk.refs.ddg, ...lk.refs.sup], `${it.ref} - DDG (MMEL SECTION 2)`, `${it.ref}  DDG / MMEL procedures p.${rng([...lk.refs.ddg, ...lk.refs.sup])}`);
-    if (lk.refs.cdl.length && (lk.refs.mel.length || lk.refs.ddg.length)) tag('CDL', 'CDL:' + it.ref, lk.refs.cdl, `${it.ref} - CDL`, `${it.ref}  CDL p.${rng(lk.refs.cdl)}`);
-    for (const x of lk.mmel) tag('MMEL ' + x.ref, `MMEL:${it.ref}:${x.ref}`, x.pages, `${it.ref} - MMEL REF ${x.ref}`, `${it.ref}  ALSO DISPATCH UNDER MMEL ${x.ref} p.${rng(x.pages)}`);
-    A.text(it.p.n, r[2] + 8, it.L.y - 12, `${main} ${mtype}${lk.cat ? ' CAT ' + lk.cat : ''} ${lk.flags}${lk.mmel.length ? ' | ALSO MMEL ' + lk.mmel.map(x => x.ref).join(', ') : ''} - SEE APPENDIX`.replace(/\s+/g, ' '), 6.5);
+    add(main === 'MMEL' ? 'DDG' : main, 'P.' + rng(mainPgs), 'MEL:' + it.ref, mainPgs, `${it.ref} ${it.desc} - ${main}`, `${it.ref}  ${it.desc}  -> ${mtype} ${main} p.${rng(mainPgs)}`);
+    if (lk.refs.mel.length) add('DDG', 'P.' + rng([...lk.refs.ddg, ...lk.refs.sup]), 'DDG:' + it.ref, [...lk.refs.ddg, ...lk.refs.sup], `${it.ref} - DDG (MMEL SECTION 2)`, `${it.ref}  DDG / MMEL procedures p.${rng([...lk.refs.ddg, ...lk.refs.sup])}`);
+    if (lk.refs.cdl.length && (lk.refs.mel.length || lk.refs.ddg.length)) add('CDL', 'P.' + rng(lk.refs.cdl), 'CDL:' + it.ref, lk.refs.cdl, `${it.ref} - CDL`, `${it.ref}  CDL p.${rng(lk.refs.cdl)}`);
+    for (const x of lk.mmel) add('MMEL', x.ref, `MMEL:${it.ref}:${x.ref}`, x.pages, `${it.ref} - MMEL REF ${x.ref}`, `${it.ref}  ALSO DISPATCH UNDER MMEL ${x.ref} p.${rng(x.pages)}`);
   }
-
+  drawMelPanels(melItems, mtype, A);
   onProgress('RAIM / fuel', 0.65);
   const raim = checkRaim(pages, A);
   const fuelStats = checkFuelStats(pages, A);

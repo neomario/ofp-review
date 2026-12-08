@@ -3,9 +3,17 @@ const rxCoord = /^(\d{4}[NSEW]|H\d{4}|[NS]\d{2,4}[EW]\d{3,5}|\d{2}[NS]\d{3}[EW]|
 const rxPseudo = /^(S\/C|S\/D|T\/C|T\/D|TOC|TOD|EEP\d*|EXP\d*|ETP\d*|EP\d+|CRP|FIR$|\*?FIR\b)|[(/]/;
 const isCoord = r => rxCoord.test(r.raw);
 const isReal = r => !rxPseudo.test(r.raw) && !/\/-\d+NM/.test(r.L2.text);
+/* Oceanic boundary fixes, from the company B777 plotting charts (PC_B777_NORTH_ATL / WEST_OF_NAM / SOUTH_ATL).
+   NAT_EAST / NAT_WEST: "North Atlantic True Track/Distance Table" East / West Atlantic waypoints (oceanic entry
+   and exit points on the Shanwick-Shannon and Gander-New York side). CHART_FIXES: other named fixes printed on
+   the oceanic plotting charts (South Atlantic, west of North America), read by OCR. */
+export const NAT_EAST = new Set('ADARA AGORI AMLAD APSOV ARMED BANAL BEDRA BEGAS BERUX BILTO BUNAV DETOX DINIM DIXIS DOGAL ERPES ETARI ETIKI GOMUP GONAN GUNTI HIDRA KESIX KOGAD KOMUT KOPAS LASNO LIMRI LUTAK LUTOV MALOT MIMKU MUDOS NEBIN NERTU NIBOG OMOKO PASAS PIKIL PITAX RESNO RETEN RODEL SEPAL SIVIR SOMAX SUNOT TOBOR UMLER VENER'.split(' '));
+export const NAT_WEST = new Set('ALLRY AVPUT AVUTI BALOO BDA BERUS BOKTO BUDAR CLAVY CUDDY DORYY ELSIR EMBOK ENNSO GRIBS HOIST IBERG IKMAN IRBIM IRLOK JANJO JOOPY KAGLY KENKI KETLA KODIK LAZEY LIBOR LOMSI MAXAR MELDI MIBNO MOATT MUSAK MUSLO MUSVA NALDI NEEKO NIFTY OMSAT PELTU PIDSO PORTI RADUN RAFIN RELIC RIKAL SAVRY SAXAN SINGA SUPRY TOXIT TUDEP URTAK VESMI YAY YQX YYT'.split(' '));
+const CHART_FIXES = 'ANETI ANRUP ANVER APTEI ARKIL ARSOL BADEG BEGID BERUM BOKPA CALVO CANEL DAYSE DEXES DOPHN ELCAL ERAKA ERLAM ERSER EVULO FORTE FOXXE GIGOM GRAYY GUNPA INUDO ISOBU JAROM JAVIK JEBBY KODOS KOKIB KOXAG KUGRO LOMID LUFWU LUSEN MARFA MIMOL MINIG MOGLO MUDSA NASBU NAVIK OLGON OSBOX OSKUM PEPRA PEVAR PIREX POVAS PRINS RATKA RILED ROSTI SEAVR SELIM SOVED SUTKO TAMUL TISEN TIXAL TODUM TOPLO UBSOD UPOKI VATZI'.split(' ');
+export const OCEANIC_FIXES = new Set([...NAT_EAST, ...NAT_WEST, ...CHART_FIXES]);
 const pad = (r, k = 1) => [r[0] - k, r[1] - k * 0.6, r[2] + k, r[3] + k * 0.4];
 
-export function annotateOceanic(nav, pages, A, { spanRect }) {
+export function annotateOceanic(nav, pages, A, { spanRect, known = OCEANIC_FIXES }) {
   const copies = []; let cur = [];
   for (const r of nav.rows) { if (cur.length && r.accd < cur[cur.length - 1].accd) { copies.push(cur); cur = []; } cur.push(r); }
   if (cur.length) copies.push(cur);
@@ -37,6 +45,9 @@ export function annotateOceanic(nav, pages, A, { spanRect }) {
     let cN = -1; rows.forEach((r, i) => { if (isCoord(r)) cN = i; });
     let oep = c0; for (let k = c0 - 1; k >= 0; k--) if (isReal(rows[k]) && !isCoord(rows[k])) { oep = k; break; }
     let ex = cN; for (let k = cN + 1; k < rows.length; k++) if (isReal(rows[k]) && !isCoord(rows[k])) { ex = k; break; }
+    // a charted oceanic entry / exit fix close to the coordinates wins over the plain "last named point" rule
+    for (let k = c0 - 1, n = 0; k >= 0 && n < 4; k--) { if (!isReal(rows[k]) || isCoord(rows[k])) continue; n++; if (known.has(rows[k].raw)) { oep = k; break; } }
+    for (let k = cN + 1, n = 0; k < rows.length && n < 4; k++) { if (!isReal(rows[k]) || isCoord(rows[k])) continue; n++; if (known.has(rows[k].raw)) { ex = k; break; } }
     const R = []; for (let i = oep; i <= ex; i++) if (isReal(rows[i])) R.push(i);
     if (R.length < 2) continue;
     for (const i of R) {
@@ -69,7 +80,12 @@ export function annotateOceanic(nav, pages, A, { spanRect }) {
       }
       legs.push({ from: from.raw, to: rows[b].raw, mt: mt?.s || '?', dist: sum, rows: legRows.length });
     }
-    infos.push({ oep: po.raw, exit: px.raw, legs });
+    // NAT: entry and exit must be on opposite sides of the ocean
+    const side = x => NAT_EAST.has(x) ? 'E' : NAT_WEST.has(x) ? 'W' : null;
+    const so = side(po.raw), sx = side(px.raw);
+    const check = so && sx ? (so !== sx ? 'OK' : 'SAME SIDE') : 'NOT IN NAT TABLE';
+    if (check === 'SAME SIDE') A.text(po.page, 6, po.L1.y - 9, 'CHECK OEP/EXIT', 6.5);
+    infos.push({ oep: po.raw, exit: px.raw, oepSide: so, exitSide: sx, check, legs });
   }
   return infos;
 }

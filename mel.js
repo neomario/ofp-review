@@ -21,6 +21,8 @@ function coreRefs(ref, lib) {
   const P = lib.pages, S = lib.secs;
   const pick = (sec, test) => { const o = []; for (let i = 0; i < P.length; i++) if (S[i] === sec && test(P[i])) o.push(i); return o; };
   let mel = pick('MEL', t => rf.test(t));
+  // sub-item letter (25-25-02-02B): the MEL lists the item without it
+  if (!mel.length && /[A-Z]$/.test(ref)) { const rb = new RegExp('(^|[^0-9-])' + esc(ref.slice(0, -1)) + '(?![0-9])'); mel = pick('MEL', t => rb.test(t)); }
   if (!mel.length && parts.length > 3) { const r3 = new RegExp('(^|[^0-9-])' + esc(item3) + '(?![0-9-])'); mel = pick('MEL', t => r3.test(t)); }
   const idRx = new RegExp('\\b2\\.' + esc(item3) + '\\.\\d+\\b');
   const ddgAll = pick('DDG', t => idRx.test(t));
