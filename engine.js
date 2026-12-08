@@ -5,6 +5,7 @@
 import { annotateFpl } from './fpl.js';
 import { lookupMel as lookupMelX, melSection, readRevision } from './mel.js';
 import { annotateOceanic, OCEANIC_FIXES } from './oceanic.js';
+import { drawBriefing1 } from './brief1.js';
 export { melSection, readRevision };
 
 const RED = [0.85, 0, 0];
@@ -215,6 +216,9 @@ function parseCore(pages) {
     const m = t.match(new RegExp('^' + k + '\\s+(\\d+)\\s+(\\d{2}:\\d{2})', 'm'));
     if (m) fuel[k.replace(/\\/g, '').replace('%?d*', '')] = { kg: +m[1], t: m[2] };
   }
+  // contingency is printed as CONT%3, CONT ACF95, ... (label varies)
+  const cm = t.match(/^(CONT\S*(?: [A-Z]+\d+)?)\s+(\d+)\s+(\d{2}:\d{2})/m);
+  if (cm) fuel.CONT = { kg: +cm[2], t: cm[3], label: cm[1] };
   const altn = t.match(/^ALTN \(([A-Z]{4})\)\s+(\d+)\s+(\d{2}:\d{2})/m);
   const trip = fuel.TRIP;
   const tripMin = trip ? (+trip.t.slice(0, 2)) * 60 + (+trip.t.slice(3)) : null;
@@ -230,7 +234,9 @@ function parseCore(pages) {
     gd, tripMin, gcd: +g(/GCD (\d+)/) || null, wc: g(/W\/C ([PM]\d+)/), maxs: g(/MAXS (\S+)/),
     era: g(/^ERA ([A-Z]{4})/m), fuel, altn: altn ? altn[1] : null, destAlts, toAltRoute, toAltLabel,
     discExt: g(/DISP\.EXT1:(.*?)\s{2,}(\d+)\s+(\d+M)/, 2),
-    plnId: g(/PLN ID (\d+)/), depI: iata[0], destI: iata[1], blk: (g(/BLK:(\d{4})/) || '').replace(/(\d\d)(\d\d)/, '$1:$2'),
+    altnKg: altn ? +altn[2] : null, dispReason: (g(/DISP\.EXT1:(.*?)\s{2,}\d+\s+\d+M/) || '').trim(),
+    remf: +g(/REMF:\s+(\d+)/) || null, minDiv: +g(/MIN DIV:\s+(\d+)/) || null,
+    plnId: g(/PLN ID (\d+)/), terrain: g(/TERRAIN-CRITICAL DECISION POINT\(S\) - (.*?)\s*$/m), etopsRule: g(/\b(?:ETOPS|EDTO) (\d+) MIN\b/), depI: iata[0], destI: iata[1], blk: (g(/BLK:(\d{4})/) || '').replace(/(\d\d)(\d\d)/, '$1:$2'),
   };
 }
 
@@ -312,6 +318,7 @@ function markPage1(p, A, core) {
       const f0 = mk(fc[1], fc[2], fc[3]), f1 = mk(fc[4], fc[5], fc[6]);
       const s0 = new Date(Math.min(+core.std, +(core.etd || core.std))), s1 = new Date(Math.max(+(core.sta || 0), +(core.eta || 0)));
       const ok = f0 <= s0 && f1 >= s1;
+      core.fc = { f0, f1, ok, s0, s1 };
       const k = t.indexOf('FC VALID'), r = spanRect(L, k, k + 8);
       const dz = d => pad2(d.getUTCDate()) + '/' + fmtZ(d);
       const why = f0 > s0 ? `STARTS ${Math.round((f0 - s0) / 60000)} MIN AFTER DEP` : `ENDS ${Math.round((s1 - f1) / 60000)} MIN BEFORE ARR`;
@@ -1006,7 +1013,8 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
   const src = await PDFDocument.load(ofpBytes, { ignoreEncryption: true });
   const out = await PDFDocument.create();
   const fB = await out.embedFont(StandardFonts.HelveticaBold), fR = await out.embedFont(StandardFonts.Helvetica);
-  const briefPages = brief(out, fB, fR, rgb);
+  const fC = await out.embedFont(StandardFonts.CourierBold);
+  const briefPages = brief(out, fB, fR, rgb, fC, PDFLib);
   const NB = briefPages.length;
   const copied = await out.copyPages(src, src.getPageIndices());
   copied.forEach(pg => out.addPage(pg));
@@ -1095,7 +1103,7 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
 
 /* simple text layout for briefing pages */
 function makeBrief(R) {
-  const fn = (out, fB, fR, rgb) => {
+  const fn = (out, fB, fR, rgb, fC, PDFLib) => {
     const black = rgb(0, 0, 0), red = rgb(...RED), yel = rgb(1, 1, 0), grey = rgb(0.45, 0.45, 0.45);
     const pages = [];
     const render = (blocks, scale) => {
@@ -1123,6 +1131,12 @@ function makeBrief(R) {
       }
       return { pg, y };
     };
+    if (R.page1) {
+      // page 1: cockpit card + flight timeline (drawn directly); falls back to fewer rows until it fits
+      const pg = out.insertPage(0, [595, 842]);
+      const res = drawBriefing1(pg, { fB, fR, fC, rgb, PDFLib }, R.page1, R.links);
+      pages.push(pg); R.fit.push({ scale: 1, ok: res.ok });
+    }
     for (const blocks of R.briefPages) {
       let scale = 1, r;
       for (let k = 0; k < 8; k++) { const nl = R.links.length; r = render(blocks, scale); if (r.y > 24) break; out.removePage(pages.length); R.links.length = nl; scale -= 0.06; }
@@ -1177,6 +1191,124 @@ function drawMelPanels(items, mtype, A) {
       y -= rowH;
     });
   }
+}
+
+/* data for page 1 (cockpit card + timeline), drawn by brief1.js */
+function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib }) {
+  const M = 60e3, hhmm = d => fmtZ(d).slice(0, 4), dz = d => pad2(d.getUTCDate()) + '/' + fmtZ(d);
+  const reg = core.reg && /^TC[A-Z]{3}$/.test(core.reg) ? 'TC-' + core.reg.slice(2) : core.reg || '-';
+  const altns = [core.altn, ...core.destAlts.filter(a => a !== core.altn)].filter(Boolean);
+  const t0 = new Date(Math.min(+core.std, +core.etd)), t1 = core.eta;
+  const trip = core.tripMin || 0, tko = new Date(+t1 - trip * M);
+  const roleShort = r => !r ? '-' : r.startsWith('T/O') ? 'T/O ALTN' : r.split('/')[0];
+  const sub = [`${core.dep}-${core.dest}`, reg, core.type || '-', altns.length ? 'ALTN ' + altns.join(', ') : null, core.toAltLabel ? 'T/O ALTN ' + core.toAltLabel : null, core.etopsRule ? 'ETOPS ' + core.etopsRule : null].filter(Boolean).join(' · ');
+  const times = [[+core.etd !== +core.std ? 'ETD' : 'STD', fmtZ(core.etd)], ['T/O ~', fmtZ(tko)], ['ETA', fmtZ(t1)], ['TRIP', F.TRIP?.t || '-']];
+
+  // tiles
+  const nIn = wx.filter(w => w.status === 'IN').length, wxBad = wx.filter(w => w.status !== 'IN');
+  const cnt = k => NT.crit.filter(c => c.cats[0] === k).length;
+  const melCats = {}; for (const m of melItems) { const k = m.lk?.all.length ? (m.lk.cat ? 'CAT ' + m.lk.cat : m.lk.flags || m.lk.type || 'MEL') : 'NOT FOUND'; melCats[k] = (melCats[k] || 0) + 1; }
+  const inC = sig.res.filter(r => r.status === 'IN'), outC = sig.res.filter(r => r.status === 'OUT'), unk = sig.res.filter(r => r.status === 'UNKNOWN');
+  const fc = core.fc;
+  const fcWhy = fc && !fc.ok ? (fc.f0 > fc.s0 ? `starts ${Math.round((fc.f0 - fc.s0) / M)} min after DEP` : `ends ${Math.round((fc.s1 - fc.f1) / M)} min before ARR`) : '';
+  const fs = fuelStats.found ? fuelStats.avg : null;
+  const tiles = [
+    raim.found ? (raim.alerts.length ? { k: 'RAIM', v: `${raim.alerts.length} ALERT`, d: raim.alerts[0].slice(0, 40), tone: 'r' } : { k: 'RAIM', v: 'ALL PASS', d: 'no outages on route', tone: 'g' }) : { k: 'RAIM', v: 'NOT FOUND', d: 'manual check', tone: 'a' },
+    !wx.length ? { k: 'WEATHER', v: 'NO DATA', d: 'MET pages not found', tone: 'n' } : { k: 'WEATHER', v: `${nIn} / ${wx.length} IN`, d: wxBad.length ? wxBad.map(w => w.icao + ' ' + w.status).join(', ') : 'all airports within limits', tone: wxBad.some(w => w.status === 'OUT') ? 'r' : wxBad.length ? 'a' : 'g' },
+    fc ? { k: 'FC VALID', v: fc.ok ? 'VALID' : 'INVALID', d: fc.ok ? 'covers the whole flight' : fcWhy, tone: fc.ok ? 'g' : 'r' } : { k: 'FC VALID', v: 'NOT FOUND', d: 'manual check', tone: 'a' },
+    { k: 'NOTAM', v: NT.crit.length ? `${NT.crit.length} CRITICAL` : 'NONE CRITICAL', d: `RWY ${cnt('RWY')} · APP ${cnt('APPROACH')} · PERF ${cnt('PERFORMANCE')}`, tone: NT.crit.length ? 'a' : 'g' },
+    { k: 'MEL', v: melItems.length ? `${melItems.length} ITEM${melItems.length > 1 ? 'S' : ''}` : 'NONE', d: Object.entries(melCats).map(([k, v]) => `${v} ${k}`).join(' · ') || 'no deferred items', tone: melCats['NOT FOUND'] ? 'r' : melItems.length ? 'a' : 'g' },
+    !sig.res.length ? { k: 'SIGWX', v: 'NO CHARTS', d: 'no SIGWX chart pages found', tone: 'n' } : { k: 'SIGWX', v: `${inC.length} VALID`, d: `${outC.length} out of validity${unk.length ? `, ${unk.length} VT unread` : ''}`, tone: unk.length ? 'a' : 'b' },
+    mocaMax ? { k: 'MOCA', v: `${(mocaMax.v * 100).toLocaleString('en-US')} FT`, d: `${mocaMax.wpt} ${mocaMax.awy} · ${mocaU.length} leg${mocaU.length > 1 ? 's' : ''}`, tone: 'a' } : { k: 'MOCA', v: `< ${(S.mocaHl * 100).toLocaleString('en-US')} FT`, d: 'no leg above the limit', tone: 'g' },
+    fs == null ? { k: 'FUEL TREND', v: 'NO DATA', d: 'statistics page not found', tone: 'n' } : { k: 'FUEL TREND', v: `${fs > 0 ? '+' : ''}${fs} KG`, d: fs > 300 ? 'burn above plan - consider extra' : fs < -300 ? '30-day burn below plan' : 'burn close to plan', tone: fs > 300 ? 'a' : 'g' },
+  ];
+
+  // timeline
+  const span = +t1 - +t0, step = span > 10 * 3600e3 ? 2 : 1;
+  const ticks = []; { const d = new Date(+t0); d.setUTCMinutes(0, 0, 0); d.setUTCHours(d.getUTCHours() + 1); for (; d < t1; d.setUTCHours(d.getUTCHours() + step)) if (d - t0 > 8 * M && t1 - d > 8 * M) ticks.push({ d: new Date(+d), l: hhmm(d) }); }
+  const firs = [];
+  const ef = (fpl.firs || []).map(f => ({ fir: f.fir, at: new Date(+tko + (+f.eet.slice(0, 2) * 60 + +f.eet.slice(2)) * M) })).filter(f => f.at < t1);
+  const depFir = core.dep;                      // FIR of departure (until the first FPL EET boundary)
+  if (ef.length) { let a = tko, l = depFir; for (const f of ef) { firs.push({ a, b: f.at, l }); a = f.at; l = f.fir; } firs.push({ a, b: t1, l }); }
+  else if (core.gd) nav.firs.forEach((f, i) => { const at = d => new Date(+tko + Math.min(1, d / core.gd) * trip * M); firs.push({ a: at(f.accd), b: i + 1 < nav.firs.length ? at(nav.firs[i + 1].accd) : t1, l: f.code || f.name.slice(0, 5) }); });
+  const atD = d => new Date(+tko + Math.min(1, Math.max(0, d) / (core.gd || 1)) * trip * M);
+  const moca = mocaU.map(m => ({ a: atD(m.accd - 60), b: atD(m.accd) }));
+  const fcSegs = [];
+  if (fc) {
+    if (fc.f0 > t0) fcSegs.push({ a: t0, b: fc.f0, l: 'NO FC', ok: false });
+    fcSegs.push({ a: new Date(Math.max(+t0, +fc.f0)), b: new Date(Math.min(+t1, +fc.f1)), l: `FC ${dz(fc.f0)} - ${dz(fc.f1)}`, ok: true });
+    if (fc.f1 < t1) fcSegs.push({ a: fc.f1, b: t1, l: 'NO FC', ok: false });
+  }
+  const sigSegs = inC.map(r => ({ a: r.f0, b: r.f1, l: `P.${r.page + 2} VT ${fmtZ(r.vt)}` }));
+  const airports = wx.map(w => {
+    const m = (w.win || '').match(/(\d{4})-(\d{4})/);
+    const tone = w.status === 'IN' ? 'g' : w.status === 'OUT' ? 'r' : 'a', l = `${w.icao} ${roleShort(w.role)}`;
+    if (!m) return { l, tone };
+    const a = absFromHHMM(m[1], tko); let b = absFromHHMM(m[2], a); if (b <= a) b = new Date(+b + 24 * 3600e3);
+    return { a, b, l, tone };
+  });
+  const note = `Amber marks under the FIRs = MOCA above ${(S.mocaHl * 100).toLocaleString('en-US')} ft${mocaMax ? ` (max ${(mocaMax.v * 100).toLocaleString('en-US')} ft at ${mocaMax.wpt}, ${mocaMax.awy})` : ''}. Airport bars = WX window from the OFP (green IN, amber MARGINAL, red OUT).`;
+
+  // alerts, most severe first
+  const alerts = [];
+  if (raim.found && raim.alerts.length) alerts.push({ tone: 'r', h: 'RAIM:', t: raim.alerts.slice(0, 2).join('; ') });
+  if (!raim.found) alerts.push({ tone: 'a', h: 'RAIM:', t: 'prediction not found in the plan - manual check.' });
+  if (fc && !fc.ok) alerts.push({ tone: 'r', h: `FC VALID ${dz(fc.f0)}-${dz(fc.f1)}:`, t: `forecast ${fcWhy} (flight ${dz(fc.s0)}-${dz(fc.s1)}).` });
+  for (const w of wxBad) alerts.push({ tone: w.status === 'OUT' ? 'r' : 'a', h: `${w.icao} ${roleShort(w.role)} WX ${w.status}:`, t: w.msgs.slice(0, 2).join('; ') });
+  for (const m of melItems) if (!(m.lk && m.lk.all.length)) alerts.push({ tone: 'r', h: `MEL ${m.ref}:`, t: 'not found in MEL / DDG - manual check.' });
+  if (core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute) alerts.push({ tone: 'a', h: 'T/O ALTN:', t: `label ${core.toAltLabel}, route to ${core.toAltRoute} - check.` });
+  for (const m of melItems) {
+    const lk = m.lk; if (!lk?.all.length || !lk.cat) continue;
+    let r = (lk.remark || '').replace(/^[\d\s.-]+/, '');
+    if (/provided/i.test(r)) r = r.split(/provided:?/i)[1].trim();
+    if (!r && !lk.flags) continue;
+    alerts.push({ tone: 'a', h: `MEL ${m.ref} ${m.desc.split(/\s{2,}| INOP/)[0].slice(0, 26)} CAT ${lk.cat}${lk.flags ? ' ' + lk.flags : ''}:`, t: (r || 'see MEL page').slice(0, 110) });
+  }
+  const apOrder = [core.dest, ...altns, core.dep, core.toAltLabel].filter(Boolean);
+  for (const ap of [...new Set(apOrder)]) {
+    const xs = NT.crit.filter(c => c.ap === ap && (c.cats.includes('RWY') || c.cats.includes('APPROACH')));
+    if (xs.length) alerts.push({ tone: 'a', h: `${ap}:`, t: xs.slice(0, 2).map(c => c.txt.replace(/^[A-Z]{4}\s+/, '').slice(0, 70)).join('; ') });
+  }
+  if (core.terrain) alerts.push({ tone: 'a', h: 'TERRAIN:', t: `critical decision point(s), ${core.terrain}.` });
+  const oc = oceanic?.[0];
+  if (oc) alerts.push({ tone: oc.check === 'SAME SIDE' ? 'r' : 'a', h: 'OCEANIC:', t: `OEP ${oc.exit ? oc.oep + ' -> EXIT ' + oc.exit : oc.oep}${oc.check === 'SAME SIDE' ? ' - entry and exit on the same side, check' : ''}; MT/DIST boxed on the nav log.` });
+  alerts.sort((x, y) => (x.tone === 'r' ? 0 : 1) - (y.tone === 'r' ? 0 : 1));
+
+  // fuel
+  const fuel = [];
+  const add = (k, v, tone) => { if (v != null) fuel.push({ k, v: String(v), tone }); };
+  add('TRIP', F.TRIP?.kg); add(F.CONT?.label || 'CONTINGENCY', F.CONT?.kg); add(`ALTN ${core.altn || ''}`.trim(), core.altnKg); add('FINAL RESERVE', F['FINAL RESERVE']?.kg);
+  for (const [k, lbl] of [['ETOPS/ADDNL', 'ETOPS / ADDNL'], ['DISP.EXT.', `DISP.EXT${core.dispReason ? ' (' + core.dispReason + ')' : ''}`], ['DISCRETIONARY FUEL', 'DISCRETIONARY'], ['TANKERING', 'TANKERING']]) if (F[k]?.kg > 0) add(lbl, F[k].kg, 'a');
+  if (F.TAXI || F.APU) add('TAXI + APU', (F.TAXI?.kg || 0) + (F.APU?.kg || 0));
+  add('RAMP FOB', F['TOTAL RAMP FOB']?.kg, 'b');
+  let remaining = null;
+  if (core.remf && core.minDiv) {
+    const d = core.remf - core.minDiv, fr = F['FINAL RESERVE'], frMin = fr ? +fr.t.slice(0, 2) * 60 + +fr.t.slice(3) : 30;
+    remaining = d >= 0 ? { t: `REMAINING ${d} KG${fr?.kg ? ` (${Math.floor(frMin * d / fr.kg)} MIN)` : ''} OVER MIN DIV`, tone: 'r' } : { t: `REMF BELOW MIN DIV BY ${-d} KG`, tone: 'r' };
+  }
+
+  // weather, MEL, NOTAMs
+  const wxRows = wx.map(w => ({ i: w.icao, r: roleShort(w.role), k: w.key, s: w.status === 'MARGINAL' ? 'MARG' : w.status, tone: w.status === 'IN' ? 'g' : w.status === 'OUT' ? 'r' : 'a' }));
+  const mel = melItems.map(m => ({
+    ref: m.ref, found: !!(m.lk && m.lk.all.length), desc: m.desc.split(/\s{2,}/)[0],
+    btns: (m.btns || []).map(b => ({ label: `${b.label} ${T[b.key] ? 'P.' + T[b.key] : ''}`.trim(), key: b.key })),
+  }));
+  const roleOf = ap => roleShort(wx.find(w => w.icao === ap)?.role);
+  const byAp = new Map(); for (const c of NT.crit) { if (!byAp.has(c.ap)) byAp.set(c.ap, []); byAp.get(c.ap).push(c); }
+  const short = { RWY: 'RWY', APPROACH: 'APP', PERFORMANCE: 'PERF' };
+  const notams = [...byAp].map(([ap, xs]) => {
+    const cats = [...new Set(xs.flatMap(c => c.cats))].map(k => short[k] || k).join(' / ');
+    const first = xs.filter(c => !c.cats.every(k => k === 'PERFORMANCE')).concat(xs.filter(c => c.cats.every(k => k === 'PERFORMANCE')));
+    const txt = first.slice(0, 2).map(c => c.txt.replace(/^[A-Z]{4}\s+/, '').slice(0, 75)).join(' · ') + (xs.length > 2 ? ` (+${xs.length - 2} more)` : '');
+    return { a: ap, r: `${roleOf(ap)} · ${cats}`, t: txt };
+  });
+  return {
+    title: `GENERAL BRIEFING · ${core.date}`, flt: core.flt, from: core.depI || core.dep, to: core.destI || core.dest, sub, times, tiles,
+    tl: { t0, t1, ticks, taxi: +tko - +t0 > 3 * M ? [t0, tko, `TAXI ${F.TAXI?.t || ''}`.trim()] : null, firs, moca, fc: fcSegs, sig: sigSegs, airports, note },
+    alerts, fuel, remaining, wx: wxRows, mel, notams,
+    notamNote: `${NT.nin} in effect / ${NT.nout} out of period · all critical ones highlighted in the NOTAM pages`,
+    footL: lib.sources?.length ? 'SOURCES: ' + lib.sources.join(' | ') : 'SOURCES: library not loaded', footR: 'Page 2: FIR state rules & emergency',
+  };
 }
 
 export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settings = {}, overrides = {}, onProgress = () => { } }) {
@@ -1279,62 +1411,8 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   /* ---------- briefing content ---------- */
   const W = [new Date(+core.etd - H), new Date(+core.eta + H)];
   const F = core.fuel;
-  const B1 = [], B2 = [];
-  B1.push({ title: `GENERAL BRIEFING - ${core.flt} ${core.date}` });
-  B1.push({ h: '1. FLIGHT HEADER' });
-  B1.push({ p: `${core.flt} | ${core.date} | ${core.reg || '-'} / ${core.type || '-'} | ${core.dep}-${core.dest} (ALTN ${[core.altn, ...core.destAlts.filter(a => a !== core.altn)].filter(Boolean).join(', ') || '-'}; T/O ALTN ${core.toAltLabel || '-'}${core.toAltRoute && core.toAltRoute !== core.toAltLabel ? ' / ROUTE ' + core.toAltRoute : ''})`, bold: true });
-  B1.push({ p: `STD ${fmtDZ(core.std)}${+core.etd !== +core.std ? ' -> ETD ' + fmtDZ(core.etd) : ''} | ETA ${core.eta ? fmtDZ(core.eta) : '-'} | WINDOW ${fmtDZ(W[0])} - ${fmtDZ(W[1])} | GD ${core.gd} NM, TRIP ${F.TRIP?.t || '-'}, AVG G/S ${sig.gs ? Math.round(sig.gs) : '-'} KT | MAXS ${core.maxs || '-'}` });
-  B1.push({ p: `FUEL: TRIP ${F.TRIP?.kg ?? '-'} | CONT ${F['CONT']?.kg ?? F['CONT%3']?.kg ?? '-'} | ALTN ${core.altn || ''} | FRES ${F['FINAL RESERVE']?.kg ?? '-'} | DISP.EXT ${F['DISP.EXT.']?.kg ?? 0} | DISC ${F['DISCRETIONARY FUEL']?.kg ?? 0} | TAXI ${F.TAXI?.kg ?? '-'} | RAMP FOB ${F['TOTAL RAMP FOB']?.kg ?? '-'} KG` });
-  if (lib.sources?.length) B1.push({ p: 'SOURCES: ' + lib.sources.join(' | '), size: 6, color: 'grey' });
-  B1.push({ h: '2. CRITICAL ALERTS' });
-  B1.push({ p: raim.found ? (raim.alerts.length ? `RAIM: ${raim.alerts.length} NON-PASS - ${raim.alerts.slice(0, 3).join(' / ')}` : 'ALL RAIM PASS') : 'RAIM: NOT FOUND IN DOC - MANUAL CHECK', bold: true, hl: raim.alerts.length > 0, color: raim.alerts.length ? 'red' : null });
-  for (const w of wx.filter(w => w.status !== 'IN')) B1.push({ p: `WX ${w.icao} (${w.role}): ${w.status} - ${w.msgs.slice(0, 2).join('; ')}`, hl: true, size: 7 });
-  if (core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute) B1.push({ p: `T/O ALTN MISMATCH: OFP LABEL ${core.toAltLabel}, ROUTE TO ${core.toAltRoute} - MANUAL CHECK`, hl: true, size: 7 });
-  const nsum = {}; for (const c of NT.crit) for (const k of c.cats) (nsum[k] ??= new Set()).add(c.ap);
-  B1.push({ p: `IN EFFECT NOTAMs - ${Object.entries(nsum).map(([k, v]) => k + ': ' + [...v].join(' ')).join(' | ') || 'NONE CRITICAL'} (${NT.nin} IN EFFECT / ${NT.nout} OUT OF PERIOD)`, size: 7 });
-  for (const m of melItems) { const ok = m.lk && m.lk.all.length; B1.push({ p: `MEL ${m.ref} ${m.desc}: ${ok ? `${m.lk.type || 'MEL'}${m.lk.cat ? ' CAT ' + m.lk.cat : ''} ${m.lk.flags}${m.lk.mmel.length ? ' + MMEL ' + m.lk.mmel.map(x => x.ref).join(', ') : ''}` : 'NOT FOUND IN DOC - MANUAL CHECK'}`, size: 7, hl: !ok }); }
-  B1.push({ h: '3. OVERFLOWN FIRs' });
-  B1.push({ p: firSeq.map(f => `${f.code}${f.state ? ' (' + f.state.split(',')[0] + ')' : ''}`).join(' -> '), bold: true });
-  if (fpl.firs.length) B1.push({ p: `FPL EET/: ${fpl.firs.map(f => f.fir + ' ' + f.eet).join(' | ')}`, size: 6.5 });
-  B1.push({ p: mocaU.length ? `MOCA > ${S.mocaHl} (${S.mocaHl * 100} FT): ${mocaU.length} LEGS HIGHLIGHTED - MAX MOCA ${mocaMax.v} (${(mocaMax.v * 100).toLocaleString('en-US')} FT) AT ${mocaMax.wpt} (${mocaMax.awy}). Check escape/drift-down routes.` : `NO NAV-LOG MOCA ABOVE ${S.mocaHl}.`, size: 6.8, hl: mocaU.length > 0, bold: mocaU.length > 0 });
-  if (oceanic.length) { const oc = oceanic[0]; B1.push({ p: `OCEANIC: OEP ${oc.oep} -> EXIT ${oc.exit} | ` + oc.legs.map(l => `${l.to} MT${l.mt} ${l.dist}NM`).join(' | ') + ' (boxed on nav log, verify vs CDU +/-2 DEG / +/-2 NM)', size: 6.5, bold: true, hl: true }); }
-  if (fpl.item10) B1.push({ p: `FPL ITEM 10: ${fpl.item10} - decoded on FPL page (arrows)${fplRef ? ', Jeppesen General pages appended' : ''}.`, size: 6.3, color: 'grey' });
-  B1.push({ h: '4. WEATHER & LIMITS SUMMARY' });
-  const wcol = [44, 92, 70, 190, 143];
-  B1.push({ row: ['ICAO', 'ROLE', 'WX WINDOW', 'KEY WX (LATEST OBS)', 'LIMIT STATUS'], w: wcol, bold: true, size: 6.8 });
-  for (const w of wx) B1.push({ row: [w.icao, w.role, w.win, w.key, w.status === 'IN' ? 'IN' : w.status + ': ' + w.msgs[0]], w: wcol, size: 6.5, hl: w.status !== 'IN' });
-  B1.push({ p: `Limits: OM-A 8.1.2.8 wind table (RWYCC from SNOWTAM/NOTAM, default 6) + Table 4 Row 2 with ASSUMED CAT I ILS ${S.assumedDA}FT/${S.assumedRVR}M - approach minima NOT FOUND IN DOC, verify on Jeppesen charts.`, size: 6, color: 'grey' });
-  B1.push({ h: '5. SIGWX / SIGMET STATUS' });
-  const inC = sig.res.filter(r => r.status === 'IN'), outC = sig.res.filter(r => r.status === 'OUT'), unk = sig.res.filter(r => r.status === 'UNKNOWN');
-  for (const r of inC) B1.push({ p: `P.${r.page + 2}: VT ${fmtDZ(r.vt)} VALID ${fmtZ(r.f0)}-${fmtZ(r.f1)} -> ROUTE ${Math.round(r.d0)}-${Math.round(r.d1)} NM (${(r.d0 / core.gd).toFixed(2)}-${(r.d1 / core.gd).toFixed(2)}) CIRCLED${r.drawn ? '' : ' (ROUTE NOT DETECTED)'}`, size: 7 });
-  B1.push({ p: `${inC.length} CHART(S) IN VALIDITY, ${outC.length} OUT OF VALIDITY${unk.length ? `, ${unk.length} VALID TIME UNREAD (SET IN APP)` : ''}. Validity = VT +/-${S.sigwxHalfValidity}H vs ETD-ETA; G/S = GD/TRIP.`, size: 7, hl: unk.length > 0 });
-  B1.push({ h: '6. MEL / DDG / MMEL INDEX' });
-  const mcol = [70, 44, 300, 125];
-  B1.push({ row: ['ITEM', 'TYPE', 'SUMMARY & OPS IMPACT', 'APPENDIX PAGE'], w: mcol, bold: true, size: 6.8 });
-  for (const m of melItems) {
-    const ok = m.lk && m.lk.all.length;
-    let pg = 'NOT FOUND IN DOC - MANUAL CHECK';
-    if (ok) {
-      const parts = [];
-      if (T['MEL:' + m.ref]) parts.push(`${m.lk.type || 'MEL'} P.${T['MEL:' + m.ref]}`);
-      if (T['DDG:' + m.ref]) parts.push(`DDG P.${T['DDG:' + m.ref]}`);
-      if (T['CDL:' + m.ref]) parts.push(`CDL P.${T['CDL:' + m.ref]}`);
-      for (const x of m.lk.mmel) if (T[`MMEL:${m.ref}:${x.ref}`]) parts.push(`MMEL ${x.ref} P.${T[`MMEL:${m.ref}:${x.ref}`]}`);
-      pg = parts.join(' | ') + ' (TAP)';
-    }
-    B1.push({ row: [m.ref, m.lk?.type || '-', `${m.desc}${m.lk?.cat ? ' - CAT ' + m.lk.cat : ''}: ${m.lk?.remark || m.lk?.flags || ''} (${mtype || '?'} MEL)`, pg], w: mcol, size: 6.5, link: ok ? 'MEL:' + m.ref : null });
-  }
-  if (!melItems.length) B1.push({ p: 'NO MEL ITEMS LISTED', size: 7 });
-  B1.push({ h: '7. CRITICAL NOTAMs (IN EFFECT)' });
-  for (const k of ['RWY', 'APPROACH', 'PERFORMANCE']) {
-    const xs = NT.crit.filter(c => c.cats[0] === k);
-    if (!xs.length) continue;
-    B1.push({ p: k + ':', bold: true, size: 7 });
-    for (const c of xs.slice(0, 7)) B1.push({ p: `${c.ap} ${c.id}: ${c.txt.slice(0, 120)}`, size: 6.3, indent: 8 });
-    if (xs.length > 7) B1.push({ p: `+${xs.length - 7} more (highlighted in NOTAM pages)`, size: 6.3, indent: 8, color: 'grey' });
-  }
-  B1.push({ h: '8. FUEL STATISTICS INTERPRETATION' });
-  B1.push({ p: fuelStats.found ? fuelStats.note : 'FUEL STATISTICS PAGE: NOT FOUND IN DOC - MANUAL CHECK.' + (core.fuel['DISP.EXT.'] ? ` DISP.EXT ${core.fuel['DISP.EXT.'].kg} KG already planned.` : ''), size: 7 });
+  const B2 = [];
+  const page1 = buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib, apList });
 
   B2.push({ title: 'FIR STATE RULES & EMERGENCY (JEPPESEN)' });
   B2.push({ p: 'Source: Jeppesen State Rules and Procedures (uploaded regions). Pages refer to the region PDF; key pages appended with links.', size: 7, color: 'grey' });
@@ -1345,7 +1423,7 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
     const j = s.j;
     B2.push({ row: [s.firs.join(' '), `${s.state} / ${j.region}`, j.diff.length ? `DIFF - see p.${rng(j.diff)} (rules p.${rng(j.rules)})` : `ICAO STD${j.icaoConform ? ' (general conformity)' : ''} - rules p.${rng(j.rules)}`, `p.${rng(j.emerg)}: ${j.heads.join(', ') || '-'}${s.key ? '  [APPENDIX P.' + (T[s.key] || '?') + ', TAP]' : ''}`], w: scol, size: 6.8, hl: j.diff.length > 0, link: s.key });
   }
-  const R = { briefPages: [B1, B2], fit: [] };
+  const R = { page1, briefPages: [B2], fit: [] };
   R.links = [];
   const brief = makeBrief(R);
   brief.links = R.links;
