@@ -146,6 +146,30 @@ td{padding:8px;border-bottom:1px solid var(--soft);vertical-align:top}
 <div class="ov hidden" id="ov"><div class="card prog"><svg class="rose" viewBox="-100 -100 200 200" aria-hidden="true"><use href="#rose"/></svg><b id="pt">Hazırlanıyor…</b><div class="bar"><i id="pb"></i></div><span class="sub" id="ps"></span></div></div>
 <div class="toast hidden" id="toast" role="status"></div>
 
+<script>
+// Watchdog: if the app has not started (a half-finished update, a file that failed to load), offer a repair that
+// re-downloads only the app files. The library and plans in this device's storage are not touched.
+(() => {
+  let shown = false;
+  const show = () => {
+    if (shown || window.__ofpUp) return; shown = true;
+    const d = document.createElement('div');
+    d.className = 'card';
+    d.style.cssText = 'position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:40;width:min(560px,92vw);padding:16px 18px;background:var(--card);border:2px solid var(--mag);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)';
+    d.innerHTML = '<b style="color:var(--mag)">Uygulama düzgün açılamadı</b><p class="sub" style="margin:6px 0 10px">Güncelleme yarım kalmış olabilir. Kütüphanen ve planların bu cihazda duruyor; onarım yalnızca uygulama dosyalarını yeniden indirir.</p><button class="pri" id="ofpFix">Onar ve yeniden aç</button> <span class="sub" id="ofpFixMsg"></span>';
+    document.body.append(d);
+    d.querySelector('#ofpFix').onclick = async () => {
+      if (!navigator.onLine) { d.querySelector('#ofpFixMsg').textContent = 'İnternet yok: bağlanınca tekrar dene.'; return; }
+      try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) { }
+      try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (e) { }
+      location.reload();
+    };
+  };
+  addEventListener('error', () => { if (!window.__ofpUp) setTimeout(show, 1500); }, true);
+  addEventListener('unhandledrejection', () => { if (!window.__ofpUp) setTimeout(show, 1500); });
+  addEventListener('load', () => setTimeout(show, 12000));
+})();
+</script>
 <script src="local-shim.js"></script>
 <script src="pdf.min.js"></script>
 <script src="pdf-lib.min.js"></script>

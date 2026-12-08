@@ -226,12 +226,23 @@ add.addEventListener('dragleave', () => add.classList.remove('over'));
 add.addEventListener('drop', e => { e.preventDefault(); add.classList.remove('over'); addPlan(e.dataTransfer.files[0]); });
 
 /* ---------------- routing ---------------- */
+// a section or tab missing from an older cached index.html is created here, so a half-finished update cannot blank the app
+function sec(id) {
+  let el = $(id);
+  if (!el) { el = document.createElement('section'); el.id = id; el.className = 'hidden'; (document.querySelector('main') || document.body).append(el); }
+  return el;
+}
+function ensureTabs() {
+  const nav = document.querySelector('nav.tabs');
+  if (nav && !nav.querySelector('[data-tab="tools"]')) { const a = document.createElement('a'); a.href = '#tools'; a.dataset.tab = 'tools'; a.textContent = 'Araçlar'; nav.append(a); }
+}
 function route() {
+  ensureTabs();
   const h = location.hash.replace('#', '') || 'home';
   const plan = h.startsWith('plan-') ? h.slice(5) : null;
   $('v-home').classList.toggle('hidden', h !== 'home');
   $('v-library').classList.toggle('hidden', h !== 'library');
-  $('v-tools').classList.toggle('hidden', !h.startsWith('tools'));
+  sec('v-tools').classList.toggle('hidden', !h.startsWith('tools'));
   $('v-plan').classList.toggle('hidden', !plan);
   document.querySelectorAll('.tabs a').forEach(a => a.setAttribute('aria-current', (a.dataset.tab === h || (plan && a.dataset.tab === 'home') || (h.startsWith('tools') && a.dataset.tab === 'tools')) ? 'page' : 'false'));
   render();
@@ -242,7 +253,7 @@ function render() {
   if (h === 'home') renderHome();
   else if (h === 'library') renderLibrary();
   else if (h.startsWith('plan-')) renderPlan(h.slice(5));
-  else if (h.startsWith('tools')) { const el = $('v-tools'); const np = String(Object.keys(plans).length); if (el.dataset.tab !== h || el.dataset.np !== np || !el.innerHTML) { el.dataset.tab = h; el.dataset.np = np; renderTools(el, h.split('-')[1], plans); } }
+  else if (h.startsWith('tools')) { const el = sec('v-tools'); const np = String(Object.keys(plans).length); if (el.dataset.tab !== h || el.dataset.np !== np || !el.innerHTML) { el.dataset.tab = h; el.dataset.np = np; renderTools(el, h.split('-')[1], plans); } }
 }
 
 /* ---------------- home ---------------- */
@@ -372,6 +383,9 @@ function renderLibrary() {
   v.innerHTML = `
   <h1>Kütüphane</h1>
   <p class="sub">${window.OFP_LOCAL ? 'Dokümanlar bu cihazın tarayıcısında saklanır ve internetsiz çalışır; her cihaza bir kez yükle.' : 'Daha önce yüklediğin dokümanlar burada; yeniden yüklemen gerekmez.'} Revizyon geldiğinde ilgili kartta "Değiştir" ile yenisini yükle — eski parça ve indeksler silinir, sonraki incelemeler yeni revizyonu kullanır.</p>
+  ${window.OFP_LOCAL ? `<p class="sub mono" id="libStore" style="font-size:13px"></p>` : ''}
+  ${window.OFP_LOCAL && loaded.docs && !docs.length ? `<div class="card" style="border-color:var(--mag);margin-top:12px"><b style="color:var(--mag)">Bu cihazda kütüphane boş</b>
+    <p class="sub" style="margin:6px 0 0">Dokümanlar bu uygulamanın kendi deposunda durur; uygulama güncellemesi onlara dokunmaz. Boş görünmesinin olası nedenleri: ana ekran simgesi silinip yeniden eklendi (iOS o zaman uygulamanın verisini siler), uygulama ana ekran simgesi yerine Safari'de açıldı (ikisinin deposu ayrıdır) ya da cihazda yer azalınca iOS veriyi temizledi. Geri yüklemek için aşağıdaki "Toplu içe aktar" ile tüm MEL ve Jeppesen PDF'lerini tek seferde seç.</p></div>` : ''}
   <label class="bulk" style="margin-top:14px"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
     <span><b style="font-size:18px">Toplu içe aktar</b><br><span style="font-size:14px;opacity:.9">Tüm MEL ve Jeppesen PDF'lerini tek seferde seç; her biri dosya adından tanınıp yerine konur.</span></span>
     <input type="file" accept="application/pdf,.pdf" multiple id="bulkIn"></label>
@@ -388,6 +402,15 @@ function renderLibrary() {
   <div class="card sec"><h2>Diğer dokümanlar</h2><p class="sub">Part A / B, WX limitleri, örnek planlar. İnceleme motoru bunları kullanmaz; referans için saklanır.</p>
     ${others.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Doküman</th><th>Tür</th><th>Boyut</th><th></th></tr></thead><tbody>${others.map(g => `<tr><td>${esc(g.title || g.name)}</td><td>${esc(OTHER[g.cat] || g.cat)}</td><td class="mono">${(g.size / 1048576).toFixed(1)} MB${g.parts.length > 1 ? ' · ' + g.parts.length + ' parça' : ''}</td><td style="white-space:nowrap">${g.parts.length === 1 ? `<a class="btn" href="/_blob/${esc(g.parts[0].asset)}" target="_blank" rel="noopener">Aç</a> ` : ''}<button class="danger" data-rm="${esc(g.tid)}">Sil</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Yok.</p>'}
     <label class="btn" style="margin-top:10px;position:relative">Doküman ekle<input type="file" accept="application/pdf,.pdf" data-up="other:" style="position:absolute;width:1px;height:1px;opacity:0"></label></div>`;
+  if (window.OFP_LOCAL) storeLine();
+}
+async function storeLine() {
+  const el = $('libStore'); if (!el) return;
+  let used = null, persisted = null;
+  try { used = (await navigator.storage.estimate()).usage; } catch (e) { }
+  try { persisted = await navigator.storage.persisted(); } catch (e) { }
+  const n = groups().length;
+  el.textContent = `Bu cihazda: ${n} doküman` + (used != null ? ` · ${(used / 1048576).toFixed(0)} MB kullanılıyor` : '') + (persisted != null ? ` · kalıcı depolama ${persisted ? 'açık' : 'kapalı (iOS yer azalınca silebilir)'}` : '');
 }
 $('v-library').addEventListener('change', async e => {
   const i = e.target;
@@ -530,6 +553,7 @@ async function removeGroup(tid) {
 
 /* ---------------- start ---------------- */
 route();
+window.__ofpUp = true;   // index.html watchdog: the app started
 (async () => {
   [db, assets] = await Promise.all([claude.use('db'), claude.use('assets')]);
   // the page was reloaded in the middle of a review: the browser ran out of memory or the tab was closed
