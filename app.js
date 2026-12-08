@@ -311,7 +311,7 @@ function renderPlan(id) {
     ${r.wx.map(w => `<tr><td class="mono"><b>${esc(w.icao)}</b></td><td>${esc(w.role)}</td><td class="mono">${esc(w.win)}</td><td class="mono" style="font-size:13px">${esc(w.key)}</td><td><span class="pill ${w.status === 'IN' ? 'ok' : w.status === 'OUT' ? 'no' : 'warn'}">${esc(w.status)}</span>${w.msgs.length ? `<div class="sub" style="font-size:13px">${esc(w.msgs[0])}</div>` : ''}</td></tr>`).join('')}
   </tbody></table></div></div>
   <div class="card sec"><h2>SIGWX haritaları</h2><p class="sub">Geçerlilik VT ±${settings.sigwxHalfValidity} saat · ortalama G/S = GD ÷ trip süresi (${r.gs ? Math.round(r.gs) : '-'} kt).</p>
-    ${r.sigwx.map(s => `<div class="chart"><b class="mono">PDF s.${s.page + 2}</b>
+    ${r.sigwx.map(s => `<div class="chart"><b class="mono">PDF s.${s.page + (r.nb || 2)}</b>
       ${s.status === 'IN' ? `<span class="pill info">GEÇERLİ ${hm(s.f0)}–${hm(s.f1)}Z</span><span>${Math.round(s.d0)}–${Math.round(s.d1)} NM</span>` : s.status === 'OUT' ? '<span class="pill plain">OUT OF VALIDITY</span>' : '<span class="pill warn">VT OKUNAMADI</span>'}
       <select data-vt="${s.page}" aria-label="VT">${s.vt || p.vt?.[s.page] ? '' : '<option value="">VT seç…</option>'}${vtOpts(p.vt?.[s.page] || s.vt)}</select></div>`).join('') || '<p class="sub">SIGWX haritası bulunamadı.</p>'}
     ${r.sigwx.length ? '<div style="margin-top:10px"><button data-act="vt">VT değişikliklerini uygula</button></div>' : ''}</div>

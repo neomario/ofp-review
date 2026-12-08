@@ -328,9 +328,10 @@ function markPage1(p, A, core) {
     }
     if (/^T\/O ALTN ROUTE/.test(t) && core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute)
       A.text(p.n, L.items[0].x, L.y - 31, `T/O ALTN MISMATCH: ROUTE TO ${core.toAltRoute} vs LABEL ${core.toAltLabel} - MANUAL CHECK`, 6.5);
-    if (/ETD:/.test(t) && +core.etd !== +core.std) {
-      const m = t.indexOf('ETD:');
-      A.rightOf(p, spanRect(L, m, m + 14), `DELAY: STD ${fmtZ(core.std)} -> ETD ${fmtZ(core.etd)}`, 6.5);
+    if (/ETA:/.test(t) && core.std && +core.etd !== +core.std) {
+      // ETD later than STD = delay; earlier = early departure. Written on the ETA line: the ETD line runs into the PAX box
+      const dm = Math.round((core.etd - core.std) / 60000), m = t.indexOf('ETA:');
+      A.rightOf(p, spanRect(L, m, m + 14), dm > 0 ? `DELAY ${dm} MIN (STD ${fmtZ(core.std)} / ETD ${fmtZ(core.etd)})` : `ETD ${-dm} MIN BEFORE STD (${fmtZ(core.std)} / ${fmtZ(core.etd)})`, 6.5);
     }
   }
   // route text: runway+SID, STAR+runway, levels (first FL yellow, highest FL red), speeds
@@ -451,6 +452,11 @@ function parseWxToken(tok, st) {
     st.wind = { dir: m[1] === 'VRB' ? null : +m[1], spd: Math.round(+m[2] * f), gust: m[3] ? Math.round(+m[3] * f) : null };
   } else if (tok === 'CAVOK') { st.vis = 10000; st.ceil = 99999; }
   else if (/^\d{4}$/.test(tok) && st.vis == null) st.vis = +tok;
+  else if ((m = tok.match(/^([PM])?(\d{1,2})?(?:(\d)\/(\d{1,2}))?SM$/)) && (m[2] || m[3]) && st.vis == null) {
+    // statute miles (US / Canada): P6SM and 6SM or more = 10 km+, fractions kept (1/2SM = 800 m)
+    const v = (m[2] ? +m[2] : 0) + (m[3] ? +m[3] / +m[4] : 0);
+    st.vis = m[1] === 'P' || v >= 6 ? 10000 : Math.round(v * 1609);
+  }
   else if ((m = tok.match(/^(BKN|OVC|VV)(\d{3})/))) { const c = +m[2] * 100; st.ceil = Math.min(st.ceil ?? 99999, c); }
   else if (/^(?:[-+]|VC)?(?:MI|BC|PR|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+$/.test(tok)) st.wx.push(tok);
 }
@@ -486,8 +492,10 @@ function parseMet(pages, core, apList, A, rwyccMap, S) {
   const blocks = {}; let cur = null;
   const metPages = pages.filter(p => /^Dispatch MET/.test(p.lines[0]?.text || '') || p.lines.filter(l => /^(SA|FT|METAR|TAF) \d{6}Z/.test(l.text)).length >= 2);
   for (const p of metPages) {
-    for (const L of p.lines) {
-      const h = L.text.match(/^([A-Z]{4}) -[A-Z0-9]{3} - (.+)$/) || (!WX_WORD.test(L.text.trim()) && L.text.match(/^([A-Z]{4})()\s*$/));
+    for (const [li, L] of p.lines.entries()) {
+      // airport header: "LKPR -PRG - NAME", or a bare ICAO code followed by a report line (not a SIGMET word such as STNR)
+      const bare = !WX_WORD.test(L.text.trim()) && L.text.match(/^([A-Z]{4})()\s*$/);
+      const h = L.text.match(/^([A-Z]{4}) -[A-Z0-9]{3} - (.+)$/) || (bare && (apList[bare[1]] || /^(?:SA|FT|METAR|TAF|SPECI)\s+\d{6}Z/.test((p.lines[li + 1]?.text || '').trim())) ? bare : null);
       if (h) {
         const key = h[1];
         cur = (blocks[key] ??= { icao: key, name: (h[2] || '').trim(), rwys: [], reports: [], headers: [] });
@@ -571,13 +579,26 @@ function parseMet(pages, core, apList, A, rwyccMap, S) {
         const fm = G.toks.find(t => /^FM\d{6}$/.test(t.s));
         if (G !== base && per) { a = absFromDDHHMM(+per.s.slice(0, 2), +per.s.slice(2, 4) % 24, 0, core.etd); z = absFromDDHHMM(+per.s.slice(5, 7), +per.s.slice(7, 9) % 24, 0, core.etd); if (+per.s.slice(7, 9) === 24) z = new Date(+z + 24 * H); }
         if (fm) { a = absFromDDHHMM(+fm.s.slice(2, 4), +fm.s.slice(4, 6), +fm.s.slice(6, 8), core.etd); z = tafTo; }
-        return { ...G, a, z };
+        return { ...G, a, z, own: z };
       });
-      for (const G of gs) if ((G.type === 'FM' || G.type === 'BECMG') && G.a < baseEnd) baseEnd = G.a;
-      gs[0].z = baseEnd;
+      // prevailing conditions: BASE -> FM / BECMG chain. An FM group lasts until the next FM; the conditions before a
+      // BECMG last until the end of its change period; a BECMG's conditions apply from its start until superseded.
+      const chain = gs.filter(G => G.type === 'BASE' || G.type === 'FM' || G.type === 'BECMG');
+      chain.forEach((G, k) => { const n = chain[k + 1]; G.z = n ? (n.type === 'FM' ? n.a : n.own) : tafTo; });
+      baseEnd = gs[0].z;
+      // a BECMG changes only the elements it gives: merge with the conditions before it
+      let prevSt = null;
       for (const G of gs) {
-        if (!overlap(+G.a, +G.z, +win[0], +win[1])) continue;
-        const st = { wx: [] }; G.toks.forEach(t => parseWxToken(t.s, st));
+        const own = { wx: [] }; G.toks.forEach(t => parseWxToken(t.s, own));
+        if (G.type === 'BECMG' && prevSt) {
+          const cloud = G.toks.some(t => /^(?:FEW|SCT|BKN|OVC|VV)\d{3}|^(?:NSC|SKC|CLR|NCD|CAVOK)$/.test(t.s));
+          G.st = { wind: own.wind ?? prevSt.wind, vis: own.vis ?? prevSt.vis, ceil: cloud ? (own.ceil ?? 99999) : prevSt.ceil, wx: own.wx.length || G.toks.some(t => /^(?:NSW|CAVOK)$/.test(t.s)) ? own.wx : prevSt.wx };
+        } else G.st = own;
+        if (G.type === 'BASE' || G.type === 'FM' || G.type === 'BECMG') prevSt = G.st;
+      }
+      for (const G of gs) {
+        if (!overlap(+G.a, +G.z, +win[0], +win[1]) || +G.z === +win[0]) continue;
+        const st = G.st;
         const transient = /TEMPO|PROB/.test(G.type) && st.wx.length && st.wx.every(x => /SH|TS/.test(x));
         // highlight tokens of this group (merge contiguous per line)
         const byLine = new Map();
@@ -925,24 +946,44 @@ function interp(arr, d) {
 export function parseVT(ocrText, ref) {
   const t = (ocrText || '').toUpperCase().replace(/\s+/g, ' ');
   const m = t.match(/VALID AT (\d{1,2}) ?UTC ON (\d{1,2}) ([A-Z]{3}) (\d{4})/) || t.match(/VALID\s*AT\s*(\d{1,2})\s*U?T?C?\s*ON\s*(\d{1,2})\s*([A-Z]{3})\s*(\d{4})/);
-  if (m && MON[m[3]] != null) return new Date(Date.UTC(+m[4], MON[m[3]], +m[2], +m[1]));
-  const m2 = t.match(/\b(\d{2})(00|06|12|18)00\b.*?EGRR|EGRR (\d{2})(00|06|12|18)00/);
-  return null;
+  const a = m && MON[m[3]] != null ? new Date(Date.UTC(+m[4], MON[m[3]], +m[2], +m[1])) : null;
+  // second reading: chart header "EGRR 071800" (issue) + "T+24" -> VT; both must agree when both are read
+  const h = t.match(/EGRR\s*(\d{2})(\d{2})00\b/), tp = t.match(/T\s*\+\s*(\d{2})\b/);
+  let b = null;
+  if (h && tp && ref) {
+    const r = new Date(ref); let d = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth(), +h[1], +h[2]));
+    if (d - r > 15 * 86400e3) d = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() - 1, +h[1], +h[2]));
+    if (r - d > 15 * 86400e3) d = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, +h[1], +h[2]));
+    b = new Date(+d + +tp[1] * H);
+  }
+  if (a && b) return +a === +b ? a : null;
+  return a || b;
+}
+/* chart valid times from the OFP's own bookmarks ("SIG - PGAE05 18:00 08DEC26"): page (1-based) -> Date */
+function chartVTFromOutline(items, out = {}) {
+  for (const it of items || []) {
+    const m = /^\s*SIG\b/i.test(it.title || '') && (it.title || '').match(/\b(\d{2}):(\d{2})\s+(\d{2})([A-Z]{3})(\d{2})\b/i);
+    if (m && it.page != null && MON[m[4].toUpperCase()] != null) out[it.page + 1] = new Date(Date.UTC(2000 + +m[5], MON[m[4].toUpperCase()], +m[3], +m[1], +m[2]));
+    chartVTFromOutline(it.children, out);
+  }
+  return out;
 }
 function drawCharts(charts, core, nav, A, S, vtOverride) {
   const res = [];
   const gs = core.gd && core.tripMin ? core.gd / (core.tripMin / 60) : null;
+  const tko = core.tripMin ? new Date(+core.eta - core.tripMin * 60e3) : core.etd;   // airborne from here (taxi excluded)
   for (const c of charts) {
     const vt = vtOverride[c.page] ? new Date(vtOverride[c.page]) : c.vt;
     const [DW, DH] = dispSize(c.p);
     const stampAt = (s, size = 12) => { const [ux, uy] = dispToUser(c.p, DW - 14 - s.length * size * 0.56, 26); A.text(c.page, ux, uy, s, size, true, c.p.rot); };
     if (!vt) { stampAt('VALID TIME NOT READ - SET IN APP'); res.push({ page: c.page, vt: null, status: 'UNKNOWN' }); continue; }
     const v0 = new Date(+vt - S.sigwxHalfValidity * H), v1 = new Date(+vt + S.sigwxHalfValidity * H);
-    const f0 = new Date(Math.max(+v0, +core.etd)), f1 = new Date(Math.min(+v1, +core.eta));
+    const f0 = new Date(Math.max(+v0, +tko)), f1 = new Date(Math.min(+v1, +core.eta));
     if (f1 <= f0 || !gs) { stampAt(`OUT OF VALIDITY (VT ${fmtDZ(vt)})`); res.push({ page: c.page, vt, status: 'OUT' }); continue; }
-    const d0 = Math.max(0, gs * (f0 - core.etd) / H), d1 = Math.min(core.gd, gs * (f1 - core.etd) / H);
+    const d0 = Math.max(0, gs * (f0 - tko) / H), d1 = Math.min(core.gd, gs * (f1 - tko) / H);
     const arr = chartRouteMap(c, nav, core);
-    const label = `VT ${fmtDZ(vt)} +/-${S.sigwxHalfValidity}H: ${fmtZ(f0)}-${fmtZ(f1)} = ${Math.round(d0)}-${Math.round(d1)}NM (${(d0 / core.gd).toFixed(2)}-${(d1 / core.gd).toFixed(2)} OF ROUTE)`;
+    const src = vtOverride[c.page] ? 'SET IN APP' : c.vtSrc || 'OCR - VERIFY';
+    const label = `VT ${fmtDZ(vt)} (${src}) +/-${S.sigwxHalfValidity}H: ${fmtZ(f0)}-${fmtZ(f1)} = ${Math.round(d0)}-${Math.round(d1)}NM FROM T/O (${(d0 / core.gd).toFixed(2)}-${(d1 / core.gd).toFixed(2)} OF ROUTE)`;
     stampAt(`IN VALIDITY ${fmtZ(f0)}-${fmtZ(f1)}`);
     if (arr.length < 2) { const [ux, uy] = dispToUser(c.p, 20, 46); A.text(c.page, ux, uy, 'ROUTE NOT DETECTED ON CHART - ' + label, 8, true, c.p.rot); res.push({ page: c.page, vt, status: 'IN', d0, d1, f0, f1, drawn: false }); continue; }
     const P0 = interp(arr, d0), P1 = interp(arr, d1);
@@ -1179,7 +1220,7 @@ function drawMelPanels(items, mtype, A) {
       A.ctext(n, X0 + 6, y1 - fs - 3, `${k + 1}. ${it.ref}`, fs, BLACK);
       const r0 = lineRect(it.L); if (r0) A.ctext(n, Math.min(r0[2] + 3, W - 16), it.L.y + 1, `${k + 1}`, 8, RED);
       const lk = it.lk;
-      const info = found ? `${(it.desc || '').slice(0, 46)}${lk.cat ? '  CAT ' + lk.cat : ''} ${lk.flags || ''}`.trim() : 'NOT FOUND IN MEL / DDG - MANUAL CHECK';
+      const info = found ? `${(it.desc || '').slice(0, 46)}${lk.cat ? '  CAT ' + lk.cat : ''} ${lk.flags || ''}`.trim() : it.missing ? `${mtype || ''} MEL NOT IN THE LIBRARY ON THIS DEVICE - MANUAL CHECK`.trim() : 'NOT FOUND IN MEL / DDG - MANUAL CHECK';
       if (rowH >= 24) A.ctext(n, X0 + 6, y0 + 4, info, 6.5, found ? GREY : RED, !found);
       else A.ctext(n, X0 + 92, y1 - fs - 3, info.slice(0, 40), 6.5, found ? GREY : RED, !found);
       // buttons, right aligned
@@ -1215,7 +1256,7 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
   // tiles
   const nIn = wx.filter(w => w.status === 'IN').length, wxBad = wx.filter(w => w.status !== 'IN');
   const cnt = k => NT.crit.filter(c => c.cats[0] === k).length;
-  const melCats = {}; for (const m of melItems) { const k = m.lk?.all.length ? (m.lk.cat ? 'CAT ' + m.lk.cat : m.lk.flags || m.lk.type || 'MEL') : 'NOT FOUND'; melCats[k] = (melCats[k] || 0) + 1; }
+  const melCats = {}; for (const m of melItems) { const k = m.lk?.all.length ? (m.lk.cat ? 'CAT ' + m.lk.cat : m.lk.flags || m.lk.type || 'MEL') : m.missing ? 'NOT IN LIBRARY' : 'NOT FOUND'; melCats[k] = (melCats[k] || 0) + 1; }
   const inC = sig.res.filter(r => r.status === 'IN'), outC = sig.res.filter(r => r.status === 'OUT'), unk = sig.res.filter(r => r.status === 'UNKNOWN');
   const fc = core.fc;
   const fcWhy = fc && !fc.ok ? (fc.f0 > fc.s0 ? `starts ${Math.round((fc.f0 - fc.s0) / M)} min after DEP` : `ends ${Math.round((fc.s1 - fc.f1) / M)} min before ARR`) : '';
@@ -1225,7 +1266,7 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
     !wx.length ? { k: 'WEATHER', v: 'NO DATA', d: 'MET pages not found', tone: 'n' } : { k: 'WEATHER', v: `${nIn} / ${wx.length} IN`, d: wxBad.length ? wxBad.map(w => w.icao + ' ' + w.status).join(', ') : 'all airports within limits', tone: wxBad.some(w => w.status === 'OUT') ? 'r' : wxBad.length ? 'a' : 'g' },
     fc ? { k: 'FC VALID', v: fc.ok ? 'VALID' : 'INVALID', d: fc.ok ? 'covers the whole flight' : fcWhy, tone: fc.ok ? 'g' : 'r' } : { k: 'FC VALID', v: 'NOT FOUND', d: 'manual check', tone: 'a' },
     { k: 'NOTAM', v: NT.crit.length ? `${NT.crit.length} CRITICAL` : 'NONE CRITICAL', d: `RWY ${cnt('RWY')} · APP ${cnt('APPROACH')} · PERF ${cnt('PERFORMANCE')}`, tone: NT.crit.length ? 'a' : 'g' },
-    { k: 'MEL', v: melItems.length ? `${melItems.length} ITEM${melItems.length > 1 ? 'S' : ''}` : 'NONE', d: Object.entries(melCats).map(([k, v]) => `${v} ${k}`).join(' · ') || 'no deferred items', tone: melCats['NOT FOUND'] ? 'r' : melItems.length ? 'a' : 'g' },
+    { k: 'MEL', v: melItems.length ? `${melItems.length} ITEM${melItems.length > 1 ? 'S' : ''}` : 'NONE', d: Object.entries(melCats).map(([k, v]) => `${v} ${k}`).join(' · ') || 'no deferred items', tone: melCats['NOT FOUND'] || melCats['NOT IN LIBRARY'] ? 'r' : melItems.length ? 'a' : 'g' },
     !sig.res.length ? { k: 'SIGWX', v: 'NO CHARTS', d: 'no SIGWX chart pages found', tone: 'n' } : { k: 'SIGWX', v: `${inC.length} VALID`, d: `${outC.length} out of validity${unk.length ? `, ${unk.length} VT unread` : ''}`, tone: unk.length ? 'a' : 'b' },
     mocaMax ? { k: 'MOCA', v: `${(mocaMax.v * 100).toLocaleString('en-US')} FT`, d: `${mocaMax.wpt} ${mocaMax.awy} · ${mocaU.length} leg${mocaU.length > 1 ? 's' : ''}`, tone: 'a' } : { k: 'MOCA', v: `< ${(S.mocaHl * 100).toLocaleString('en-US')} FT`, d: 'no leg above the limit', tone: 'g' },
     fs == null ? { k: 'FUEL TREND', v: 'NO DATA', d: 'statistics page not found', tone: 'n' } : { k: 'FUEL TREND', v: `${fs > 0 ? '+' : ''}${fs} KG`, d: fs > 300 ? 'burn above plan - consider extra' : fs < -300 ? '30-day burn below plan' : 'burn close to plan', tone: fs > 300 ? 'a' : 'g' },
@@ -1247,7 +1288,8 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
     fcSegs.push({ a: new Date(Math.max(+t0, +fc.f0)), b: new Date(Math.min(+t1, +fc.f1)), l: `FC ${dz(fc.f0)} - ${dz(fc.f1)}`, ok: true });
     if (fc.f1 < t1) fcSegs.push({ a: fc.f1, b: t1, l: 'NO FC', ok: false });
   }
-  const sigSegs = inC.map(r => ({ a: r.f0, b: r.f1, l: `P.${r.page + 2} VT ${fmtZ(r.vt)}` }));
+  const nb = fir ? 1 + fir.nPages : 2;                 // briefing pages before the OFP
+  const sigSegs = inC.map(r => ({ a: r.f0, b: r.f1, l: `P.${r.page + nb} VT ${fmtZ(r.vt)}` }));
   const airports = wx.map(w => {
     const m = (w.win || '').match(/(\d{4})-(\d{4})/);
     const tone = w.status === 'IN' ? 'g' : w.status === 'OUT' ? 'r' : 'a', l = `${w.icao} ${roleShort(w.role)}`;
@@ -1263,7 +1305,8 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
   if (!raim.found) alerts.push({ tone: 'a', h: 'RAIM:', t: 'prediction not found in the plan - manual check.' });
   if (fc && !fc.ok) alerts.push({ tone: 'r', h: `FC VALID ${dz(fc.f0)}-${dz(fc.f1)}:`, t: `forecast ${fcWhy} (flight ${dz(fc.s0)}-${dz(fc.s1)}).` });
   for (const w of wxBad) alerts.push({ tone: w.status === 'OUT' ? 'r' : 'a', h: `${w.icao} ${roleShort(w.role)} WX ${w.status}:`, t: w.msgs.slice(0, 2).join('; ') });
-  for (const m of melItems) if (!(m.lk && m.lk.all.length)) alerts.push({ tone: 'r', h: `MEL ${m.ref}:`, t: 'not found in MEL / DDG - manual check.' });
+  if (!(lib.sources || []).length) alerts.push({ tone: 'r', h: 'LIBRARY:', t: 'no MEL / Jeppesen loaded on this device - MEL items and FIR rules not checked (upload in Library).' });
+  for (const m of melItems) if (!(m.lk && m.lk.all.length)) alerts.push({ tone: 'r', h: `MEL ${m.ref}:`, t: m.missing ? `${mtype || ''} MEL not in the library - manual check.`.trim() : 'not found in MEL / DDG - manual check.' });
   if (core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute) alerts.push({ tone: 'a', h: 'T/O ALTN:', t: `label ${core.toAltLabel}, route to ${core.toAltRoute} - check.` });
   for (const m of melItems) {
     const lk = m.lk; if (!lk?.all.length || !lk.cat) continue;
@@ -1302,7 +1345,7 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
   // weather, MEL, NOTAMs
   const wxRows = wx.map(w => ({ i: w.icao, r: roleShort(w.role), k: w.key, s: w.status === 'MARGINAL' ? 'MARG' : w.status, tone: w.status === 'IN' ? 'g' : w.status === 'OUT' ? 'r' : 'a' }));
   const mel = melItems.map(m => ({
-    ref: m.ref, found: !!(m.lk && m.lk.all.length), desc: m.desc.split(/\s{2,}/)[0],
+    ref: m.ref, found: !!(m.lk && m.lk.all.length), desc: m.desc.split(/\s{2,}/)[0], note: m.missing ? 'MEL NOT IN LIBRARY - MANUAL CHECK' : null,
     btns: (m.btns || []).map(b => ({ label: `${b.label} ${T[b.key] ? 'P.' + T[b.key] : ''}`.trim(), key: b.key })),
   }));
   const roleOf = ap => roleShort(wx.find(w => w.icao === ap)?.role);
@@ -1362,7 +1405,8 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const mtype = melType(core.type);
   if (mtype && lib.loadMel) await lib.loadMel(mtype);   // the host loads only the MEL this aircraft needs
   const melLib = mtype ? lib.mel?.[mtype] : null;
-  const melItems = parseMel(pages).map(it => ({ ...it, lk: lookupMelX(it.ref, melLib) }));
+  const melMissing = !melLib;                                // no MEL for this type in the library on this device
+  const melItems = parseMel(pages).map(it => ({ ...it, lk: lookupMelX(it.ref, melLib), missing: melMissing }));
   const melAppendix = [];
   for (const it of melItems) {
     A.hl(it.p.n, lineRect(it.L));
@@ -1388,8 +1432,11 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
 
   onProgress('SIGWX charts', 0.68);
   const charts = findCharts(pages, nav, core);
+  const srcOutline = await readOutline(doc).catch(() => []);
+  const vtBook = chartVTFromOutline(srcOutline);
   for (const c of charts) {
     if (overrides.chartVT?.[c.page]) continue;
+    if (vtBook[c.page]) { c.vt = vtBook[c.page]; c.vtSrc = 'OFP BOOKMARK'; continue; }   // text, not OCR
     if (ocr) { try { onProgress('Reading SIGWX chart p.' + c.page, 0.7); const txt = await ocr(c.page, c.p, doc); c.ocr = txt; c.vt = parseVT(txt, core.etd); } catch (e) { c.ocrErr = String(e); } }
   }
   const sig = drawCharts(charts, core, nav, A, S, overrides.chartVT || {});
@@ -1445,7 +1492,6 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
     { title: 'JEPPESEN STATE RULES / EMERGENCY APPENDIX', outline: 'JEPPESEN STATE RULES', items: jeppAppendix },
     { title: 'JEPPESEN GENERAL - ICAO FLIGHT PLAN CODES', outline: 'JEPPESEN GENERAL', items: fplAppendix },
   ];
-  const srcOutline = await readOutline(doc).catch(() => []);
   const built = await buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline);
   try { await doc.destroy(); } catch (e) { }
   // verification
@@ -1459,6 +1505,6 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   onProgress('Done', 1);
   return {
     pdf: built.bytes, fileName: `${core.flt}_${core.date}_REVIEWED.pdf`,
-    report: { core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), fir: { pages: FD.nPages, rev: FD.rev, missing: FD.missing, absent: FD.absent, events: FD.events.map(e => ({ n: e.n, time: e.time, label: e.label, kind: e.kind, state: e.state, txt: e.txt })) }, wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
+    report: { nb: 1 + FD.nPages, core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), fir: { pages: FD.nPages, rev: FD.rev, missing: FD.missing, absent: FD.absent, events: FD.events.map(e => ({ n: e.n, time: e.time, label: e.label, kind: e.kind, state: e.state, txt: e.txt })) }, wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
   };
 }

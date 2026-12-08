@@ -148,7 +148,7 @@ export function drawBriefing1(page, { fB, fR, fC, rgb }, D, links) {
       const bw = 50, bh = 14, gap = 4, bx0 = mx + hw - btns.length * (bw + gap) + gap;
       text(m.ref, mx, mt + 3.5, 7, fC);
       const tx2 = mx + width(m.ref, 7, fC) + 4;
-      text(fit(m.found ? m.desc : 'NOT FOUND - MANUAL CHECK', 6.6, m.found ? fR : fB, bx0 - tx2 - 4), tx2, mt + 3.6, 6.6, m.found ? fR : fB, m.found ? 'grey' : 'r');
+      text(fit(m.found ? m.desc : m.note || 'NOT FOUND - MANUAL CHECK', 6.6, m.found ? fR : fB, bx0 - tx2 - 4), tx2, mt + 3.6, 6.6, m.found ? fR : fB, m.found ? 'grey' : 'r');
       btns.forEach((b, j) => {
         const bx = bx0 + j * (bw + gap);
         rect(bx, mt, bw, bh, 'bBg', 'b', 1);

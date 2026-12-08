@@ -150,6 +150,13 @@ td{padding:8px;border-bottom:1px solid var(--soft);vertical-align:top}
 <script src="pdf-lib.min.js"></script>
 <script src="tesseract.min.js"></script>
 <script type="module" src="app.js"></script>
-<script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // a new version installs in the background; switch to it at once (not on the next launch), unless a review is running
+  const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtl || reloaded || localStorage.getItem('ofpBusy')) return; reloaded = true; location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+}
+</script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 // Offline-first: serve from cache instantly; when online, refresh the cache in the background
 // so the next launch picks up new versions of the app files.
-const VERSION = 'ofp-review-v5';
+const VERSION = 'ofp-review-v6';
 const FILES = ['./', './index.html', './app.js', './engine.js', './fpl.js', './mel.js', './brief1.js', './oceanic.js', './firreport.js', './fir_rules.js', './local-shim.js', './manifest.webmanifest', './logo.svg', './icon-180.png', './icon-192.png', './icon-512.png',
   './pdf.min.js', './pdf.worker.min.js', './pdf-lib.min.js', './tesseract.min.js', './tesseract-worker.min.js',
   './tesseract-core-simd-lstm.wasm.js', './tesseract-core-lstm.wasm.js', './eng.traineddata.b64.txt'];
