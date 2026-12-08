@@ -313,7 +313,10 @@ function markPage1(p, A, core) {
       const s0 = new Date(Math.min(+core.std, +(core.etd || core.std))), s1 = new Date(Math.max(+(core.sta || 0), +(core.eta || 0)));
       const ok = f0 <= s0 && f1 >= s1;
       const k = t.indexOf('FC VALID'), r = spanRect(L, k, k + 8);
-      A.ctext(p.n, r[0], L.y - 9, ok ? 'VALID' : `INVALID - FLIGHT ${fmtZ(s0)}-${fmtZ(s1)}`, 7, ok ? GREEN_TX : RED);
+      const dz = d => pad2(d.getUTCDate()) + '/' + fmtZ(d);
+      const why = f0 > s0 ? `STARTS ${Math.round((f0 - s0) / 60000)} MIN AFTER DEP` : `ENDS ${Math.round((s1 - f1) / 60000)} MIN BEFORE ARR`;
+      A.ctext(p.n, r[0], L.y - 9, ok ? 'VALID' : `INVALID - FC ${why}`, 6.5, ok ? GREEN_TX : RED);
+      if (!ok) A.ctext(p.n, r[0], L.y - 16, `FLT ${dz(s0)}-${dz(s1)}`, 6, RED);
     }
     if (/^T\/O ALTN ROUTE/.test(t) && core.toAltLabel && core.toAltRoute && core.toAltLabel !== core.toAltRoute)
       A.text(p.n, L.items[0].x, L.y - 31, `T/O ALTN MISMATCH: ROUTE TO ${core.toAltRoute} vs LABEL ${core.toAltLabel} - MANUAL CHECK`, 6.5);
