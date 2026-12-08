@@ -137,7 +137,7 @@ async function buildLib() {
     const d = await ensureDerived(g, 'jepp', 'Jeppesen ' + s.n);
     prog(true, 'Kütüphane yükleniyor', 0.08, 'Jeppesen ' + s.n);
     const data = await (await fetch('/_blob/' + d.asset)).json();
-    L.jepp.push({ name: s.n.toUpperCase(), slot: s.slot, idx: data.idx, src: partSrc(g) });
+    L.jepp.push({ name: s.n.toUpperCase(), slot: s.slot, rev: d.rev || null, idx: data.idx, src: partSrc(g) });
     if (s.slot === 'general' && d.fpl?.length) L.fplRef = { pages: d.fpl, src: partSrc(g) };
   }
   L.sources = currentSources();
@@ -315,8 +315,13 @@ function renderPlan(id) {
       ${s.status === 'IN' ? `<span class="pill info">GEÇERLİ ${hm(s.f0)}–${hm(s.f1)}Z</span><span>${Math.round(s.d0)}–${Math.round(s.d1)} NM</span>` : s.status === 'OUT' ? '<span class="pill plain">OUT OF VALIDITY</span>' : '<span class="pill warn">VT OKUNAMADI</span>'}
       <select data-vt="${s.page}" aria-label="VT">${s.vt || p.vt?.[s.page] ? '' : '<option value="">VT seç…</option>'}${vtOpts(p.vt?.[s.page] || s.vt)}</select></div>`).join('') || '<p class="sub">SIGWX haritası bulunamadı.</p>'}
     ${r.sigwx.length ? '<div style="margin-top:10px"><button data-act="vt">VT değişikliklerini uygula</button></div>' : ''}</div>
-  <div class="card sec"><h2>Geçilen FIR'lar ve State Rules</h2>
-    <p style="font-weight:700">${r.firSeq.map(f => esc(f.code)).join(' → ')}</p>
+  <div class="card sec"><h2>FIR & contingency prosedürleri</h2>
+    <p style="font-weight:700">${r.firSeq.map(f => esc(f.code) + (f.at ? ' <span class="mono" style="font-weight:400;color:var(--mute)">' + hm(f.at) + 'Z</span>' : '')).join(' → ')}</p>
+    ${(r.fir?.rev || []).map(x => `<div class="alert ${x.status === 'OK' ? 'ok' : x.status === 'DIFF' ? 'bad' : 'warn'}">Jeppesen ${esc(x.name)}: kurallar ${esc(x.issue)} baskısından · kütüphanede ${esc(x.lib || 'yok')}${x.status === 'DIFF' ? ' — REVİZYON DEĞİŞTİ, sayfaları kontrol et' : x.status === 'OK' ? ' ✓' : ''}</div>`).join('')}
+    ${r.fir?.events?.length ? `<div class="scroll"><table><thead><tr><th>#</th><th>Saat</th><th>Ne zaman</th><th>Yapılacak</th></tr></thead><tbody>${r.fir.events.map(e => `<tr><td><b>${e.n}</b></td><td class="mono">${esc(e.time)}</td><td><span class="pill ${e.kind === 'cpdlc' ? 'info' : e.kind === 'level' ? 'warn' : 'no'}">${esc(e.label)}</span></td><td style="font-size:14px">${esc(e.txt)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Sınırlardan önce özel çağrı gerekmiyor (ICAO STD) veya ülke henüz derlenmedi.</p>'}
+    ${r.fir?.missing?.length ? `<p class="sub">Henüz derlenmemiş ülkeler (yalnızca Jeppesen sayfa referansı): ${esc(r.fir.missing.join(', '))}</p>` : ''}
+    ${r.fir?.absent?.length ? `<p class="sub">Jeppesen cildi kütüphanede yok: ${esc(r.fir.absent.join(', '))}</p>` : ''}
+    <p class="sub">Ülke bazında giriş, en-route, contingency ve haberleşme arızası kuralları PDF'in 2. sayfasından itibaren.</p>
     ${r.fpl?.firs?.length ? `<p class="sub">FPL EET/: ${r.fpl.firs.map(f => esc(f.fir + ' ' + f.eet)).join(' · ')}</p>` : ''}
     ${r.states.map(s => `<div class="alert ${s.region ? (s.diff && s.diff !== '-' ? 'warn' : 'ok') : ''}"><b>${esc(s.state || '?')}</b> (${esc(s.firs.join(' '))}) — ${s.region ? `${s.diff && s.diff !== '-' ? 'ICAO DIFF s.' + esc(s.diff) : 'ICAO STD'} · Emergency s.${esc(s.emerg)} · ${esc(s.region)}` : 'NOT FOUND IN DOC - MANUAL CHECK (Jeppesen bölgesi yüklü değil)'}</div>`).join('')}
   </div>

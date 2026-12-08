@@ -6,6 +6,7 @@ import { annotateFpl } from './fpl.js';
 import { lookupMel as lookupMelX, melSection, readRevision } from './mel.js';
 import { annotateOceanic, OCEANIC_FIXES } from './oceanic.js';
 import { drawBriefing1 } from './brief1.js';
+import { firCrossings, buildFirReport, drawFirReport } from './firreport.js';
 export { melSection, readRevision };
 
 const RED = [0.85, 0, 0];
@@ -1096,7 +1097,7 @@ async function buildPdf(PDFLib, ofpBytes, pages, A, brief, appendix, srcOutline 
     for (const [t, f] of parts) { const p = pages.find(f); if (p) ofpItems.push({ title: t, page: NB + p.n - 1, children: [] }); }
   }
   const outline = [{ title: 'GENERAL BRIEFING', page: 0, children: [] }];
-  if (NB > 1) outline.push({ title: 'FIR STATE RULES & EMERGENCY', page: 1, children: [] });
+  outline.push(...(brief.outline || []));
   writeOutline(PDFLib, out, [...outline, ...ofpItems, ...secPages]);
   return { bytes: await out.save(), links, total: out.getPageCount(), nb: NB, nOrig: copied.length, targets };
 }
@@ -1136,6 +1137,13 @@ function makeBrief(R) {
       const pg = out.insertPage(0, [595, 842]);
       const res = drawBriefing1(pg, { fB, fR, fC, rgb, PDFLib }, R.page1, R.links);
       pages.push(pg); R.fit.push({ scale: 1, ok: res.ok });
+    }
+    if (R.fir) {
+      // FIR & contingency procedures: as many pages as the dry run counted, right after page 1
+      const at = pages.length, res = drawFirReport(out, { fB, fR, fC, rgb }, R.fir, R.links, at);
+      for (let k = 0; k < res.pages; k++) pages.push(out.getPage(at + k));
+      R.fit.push({ scale: 1, ok: res.pages === R.fir.nPages });
+      R.outline.push({ title: 'FIR & CONTINGENCY PROCEDURES', page: at, children: res.marks.filter((m, i, a) => a.findIndex(x => x.title === m.title) === i).map(m => ({ title: m.title, page: m.page, children: [] })) });
     }
     for (const blocks of R.briefPages) {
       let scale = 1, r;
@@ -1194,7 +1202,7 @@ function drawMelPanels(items, mtype, A) {
 }
 
 /* data for page 1 (cockpit card + timeline), drawn by brief1.js */
-function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib }) {
+function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib, fir }) {
   const M = 60e3, hhmm = d => fmtZ(d).slice(0, 4), dz = d => pad2(d.getUTCDate()) + '/' + fmtZ(d);
   const reg = core.reg && /^TC[A-Z]{3}$/.test(core.reg) ? 'TC-' + core.reg.slice(2) : core.reg || '-';
   const altns = [core.altn, ...core.destAlts.filter(a => a !== core.altn)].filter(Boolean);
@@ -1270,6 +1278,10 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
     if (xs.length) alerts.push({ tone: 'a', h: `${ap}:`, t: xs.slice(0, 2).map(c => c.txt.replace(/^[A-Z]{4}\s+/, '').slice(0, 70)).join('; ') });
   }
   if (core.terrain) alerts.push({ tone: 'a', h: 'TERRAIN:', t: `critical decision point(s), ${core.terrain}.` });
+  if (fir) {
+    for (const r of fir.rev.filter(r => r.status === 'DIFF')) alerts.push({ tone: 'r', h: 'JEPPESEN REV:', t: `${r.name} library ${r.lib}, FIR rules curated from ${r.issue} - verify (page 2).` });
+    if (fir.events.length) { const e = fir.events[0]; alerts.push({ tone: 'a', h: 'FIR CALLS:', t: `${fir.events.length} before boundaries - first ${e.time} ${e.state} ${e.label.toLowerCase()} (page 2).` }); }
+  }
   const oc = oceanic?.[0];
   if (oc) alerts.push({ tone: oc.check === 'SAME SIDE' ? 'r' : 'a', h: 'OCEANIC:', t: `OEP ${oc.exit ? oc.oep + ' -> EXIT ' + oc.exit : oc.oep}${oc.check === 'SAME SIDE' ? ' - entry and exit on the same side, check' : ''}; MT/DIST boxed on the nav log.` });
   alerts.sort((x, y) => (x.tone === 'r' ? 0 : 1) - (y.tone === 'r' ? 0 : 1));
@@ -1307,7 +1319,7 @@ function buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, moc
     tl: { t0, t1, ticks, taxi: +tko - +t0 > 3 * M ? [t0, tko, `TAXI ${F.TAXI?.t || ''}`.trim()] : null, firs, moca, fc: fcSegs, sig: sigSegs, airports, note },
     alerts, fuel, remaining, wx: wxRows, mel, notams,
     notamNote: `${NT.nin} in effect / ${NT.nout} out of period · all critical ones highlighted in the NOTAM pages`,
-    footL: lib.sources?.length ? 'SOURCES: ' + lib.sources.join(' | ') : 'SOURCES: library not loaded', footR: 'Page 2: FIR state rules & emergency',
+    footL: lib.sources?.length ? 'SOURCES: ' + lib.sources.join(' | ') : 'SOURCES: library not loaded', footR: 'Page 2: FIR & contingency procedures',
   };
 }
 
@@ -1382,51 +1394,50 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   }
   const sig = drawCharts(charts, core, nav, A, S, overrides.chartVT || {});
 
-  onProgress('Jeppesen state rules', 0.8);
-  const firSeq = [{ code: core.dep, name: '(DEP) ' + core.dep }, ...nav.firs.map(f => ({ code: f.code, name: f.name }))];
+  onProgress('FIR & contingency procedures', 0.8);
+  // FIR crossings with UTC times (FPL EET, else nav log), States, Jeppesen appendix pages
+  const tEta = core.eta, tTko = new Date(+tEta - (core.tripMin || 0) * 60e3);
+  const cross = firCrossings({ core, fpl, nav, stateOf, tko: tTko, t1: tEta });
+  const firSeq = cross.map(c => ({ code: c.code, name: c.dep ? '(DEP) ' + c.code : c.name, state: c.state, at: c.at.toISOString() }));
   const states = [];
   const jeppAppendix = [];
-  for (const f of firSeq) {
-    const st = stateOf(f.code, f.name);
-    f.state = st ? st.split('|')[0] : null;
-    if (!st || states.some(s => s.state === f.state)) { const prev = states.find(s => s.state === f.state); if (prev) prev.firs.push(f.code); continue; }
-    const j = jeppLookup(st, lib.jepp);
-    const s = { state: f.state, firs: [f.code], j };
+  for (const c of cross) {
+    if (!c.state) continue;
+    const prev = states.find(s => s.state === c.state);
+    if (prev) { if (!c.dep && !prev.firs.includes(c.code)) prev.firs.push(c.code); continue; }
+    const j = jeppLookup(c.stRaw, lib.jepp);
+    const s = { state: c.state, firs: c.dep ? [] : [c.code], j };
     states.push(s);
     if (j) {
       const reg = lib.jepp.find(r => r.name === j.region);
-      const pages = [...j.diff.slice(0, 3), ...j.emerg.slice(0, 8)];
-      if (pages.length) {
-        const key = 'JEPP:' + f.state;
-        jeppAppendix.push({ key, label: `${f.state}: ${j.diff.length ? 'ICAO DIFFERENCES p.' + rng(j.diff) + ' + ' : ''}EMERGENCY p.${rng(j.emerg)} (${j.region})`, tag: `JEPP ${f.state}`, pages: [...new Set(pages)], src: reg.src, outline: `${f.state} PROCEDURE` });
+      const pgs = [...j.diff.slice(0, 3), ...j.emerg.slice(0, 8)];
+      if (pgs.length) {
+        const key = 'JEPP:' + c.state;
+        jeppAppendix.push({ key, label: `${c.state}: ${j.diff.length ? 'ICAO DIFFERENCES p.' + rng(j.diff) + ' + ' : ''}EMERGENCY p.${rng(j.emerg)} (${j.region})`, tag: `JEPP ${c.state}`, pages: [...new Set(pgs)], src: reg.src, outline: `${c.state} PROCEDURE` });
         s.key = key;
       }
     }
   }
+  const FD = buildFirReport({ core, cross, nav, lookup: raw => jeppLookup(raw, lib.jepp), appendixKeys: new Set(jeppAppendix.map(a => a.key)), lib, tko: tTko, t1: tEta });
+  {
+    // dry run with the same standard fonts: the section's page count fixes every later page number
+    const mdoc = await PDFLib.PDFDocument.create();
+    const mf = { fB: await mdoc.embedFont(PDFLib.StandardFonts.HelveticaBold), fR: await mdoc.embedFont(PDFLib.StandardFonts.Helvetica), fC: await mdoc.embedFont(PDFLib.StandardFonts.CourierBold), rgb: PDFLib.rgb };
+    FD.nPages = drawFirReport(null, mf, FD).pages;
+  }
 
-  /* ---------- appendix page numbers (1-based, after 2 briefing pages) ---------- */
+  /* ---------- appendix page numbers (1-based, after page 1 + the FIR & contingency section) ---------- */
   const fplAppendix = fplRef ? [{ key: 'FPL:GEN', label: `ICAO FPL ITEM 10/18/19 CODES - JEPPESEN GENERAL p.${fplRef.pages.map(x => x + 1).join(',')}`, tag: 'JEPP GENERAL FPL CODES', pages: fplRef.pages.slice(0, 8), src: fplRef.src, outline: 'ICAO FPL CODES (ITEM 10/18/19)' }] : [];
-  const T = {}; { let n = 2 + pages.length;
+  const T = {}; { let n = 1 + FD.nPages + pages.length;
     for (const sec of [melAppendix, jeppAppendix, fplAppendix]) { if (!sec.length) continue; n += 1; for (const it of sec) { T[it.key] = n + 1; n += it.pages.length; } } }
   /* ---------- briefing content ---------- */
   const W = [new Date(+core.etd - H), new Date(+core.eta + H)];
   const F = core.fuel;
-  const B2 = [];
-  const page1 = buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib, apList });
-
-  B2.push({ title: 'FIR STATE RULES & EMERGENCY (JEPPESEN)' });
-  B2.push({ p: 'Source: Jeppesen State Rules and Procedures (uploaded regions). Pages refer to the region PDF; key pages appended with links.', size: 7, color: 'grey' });
-  const scol = [70, 110, 105, 254];
-  B2.push({ row: ['FIRs', 'STATE / REGION', 'ICAO STD / DIFF', 'EMERGENCY SECTION'], w: scol, bold: true, size: 7 });
-  for (const s of states) {
-    if (!s.j) { B2.push({ row: [s.firs.join(' '), s.state || '?', 'NOT FOUND IN DOC - MANUAL CHECK', '-'], w: scol, size: 6.8, hl: true }); continue; }
-    const j = s.j;
-    B2.push({ row: [s.firs.join(' '), `${s.state} / ${j.region}`, j.diff.length ? `DIFF - see p.${rng(j.diff)} (rules p.${rng(j.rules)})` : `ICAO STD${j.icaoConform ? ' (general conformity)' : ''} - rules p.${rng(j.rules)}`, `p.${rng(j.emerg)}: ${j.heads.join(', ') || '-'}${s.key ? '  [APPENDIX P.' + (T[s.key] || '?') + ', TAP]' : ''}`], w: scol, size: 6.8, hl: j.diff.length > 0, link: s.key });
-  }
-  const R = { page1, briefPages: [B2], fit: [] };
-  R.links = [];
+  const page1 = buildPage1Data({ core, W, F, raim, wx, NT, melItems, mtype, T, sig, mocaU, mocaMax, S, fuelStats, fpl, nav, oceanic, lib, apList, fir: FD });
+  const R = { page1, fir: FD, briefPages: [], fit: [], links: [], outline: [] };
   const brief = makeBrief(R);
   brief.links = R.links;
+  brief.outline = R.outline;
 
   onProgress('Building PDF', 0.88);
   const appendix = [
@@ -1448,6 +1459,6 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   onProgress('Done', 1);
   return {
     pdf: built.bytes, fileName: `${core.flt}_${core.date}_REVIEWED.pdf`,
-    report: { core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
+    report: { core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), fir: { pages: FD.nPages, rev: FD.rev, missing: FD.missing, absent: FD.absent, events: FD.events.map(e => ({ n: e.n, time: e.time, label: e.label, kind: e.kind, state: e.state, txt: e.txt })) }, wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
   };
 }
