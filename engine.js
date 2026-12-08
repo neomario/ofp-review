@@ -202,12 +202,14 @@ function parseCore(pages) {
   const g = (rx, i = 1) => { const m = t.match(rx); return m ? m[i] : null; };
   const date = g(/\b(\d{2}[A-Z]{3}\d{2})\(S\)/);
   const fy = 2000 + +date.slice(5, 7), fmo = MON[date.slice(2, 5)], fd = +date.slice(0, 2);
-  const stdS = g(/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/P/);
+  const stdS = g(/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/[PM]/);       // "1235/P03.00", "2135/M06.00": UTC time / local offset
+  // local time offsets of departure and destination (minutes), for local times in the tools
+  const offs = [...t.matchAll(/[A-Z]{4}\/[A-Z]{3}\s+\d{4}\/([PM])(\d{2})\.(\d{2})/g)].map(m => (m[1] === 'M' ? -1 : 1) * (+m[2] * 60 + +m[3]));
   const apm = [...t.matchAll(/\b([A-Z]{4})\/([A-Z]{3})\b/g)];
   const ap = apm.map(m => m[1]), iata = apm.map(m => m[2]);
   const std = new Date(Date.UTC(fy, fmo, fd, +stdS.slice(0, 2), +stdS.slice(2)));
-  const staS = (t.match(/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/P/g) || [])[1];
-  const sta = staS ? absFromHHMM(staS.match(/(\d{4})\/P/)[1], new Date(+std + 6 * H)) : null;
+  const staS = (t.match(/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/[PM]/g) || [])[1];
+  const sta = staS ? absFromHHMM(staS.match(/(\d{4})\/[PM]/)[1], new Date(+std + 6 * H)) : null;
   const ed = t.match(/ETD:(\d{2})([A-Z]{3})\/(\d{4})/), ea = t.match(/ETA:(\d{2})([A-Z]{3})\/(\d{4})/);
   const etd = ed ? new Date(Date.UTC(fy, MON[ed[2]], +ed[1], +ed[3].slice(0, 2), +ed[3].slice(2))) : std;
   const eta = ea ? new Date(Date.UTC(fy, MON[ea[2]], +ea[1], +ea[3].slice(0, 2), +ea[3].slice(2))) : sta;
@@ -237,7 +239,7 @@ function parseCore(pages) {
     discExt: g(/DISP\.EXT1:(.*?)\s{2,}(\d+)\s+(\d+M)/, 2),
     altnKg: altn ? +altn[2] : null, dispReason: (g(/DISP\.EXT1:(.*?)\s{2,}\d+\s+\d+M/) || '').trim(),
     remf: +g(/REMF:\s+(\d+)/) || null, minDiv: +g(/MIN DIV:\s+(\d+)/) || null,
-    plnId: g(/PLN ID (\d+)/), terrain: g(/TERRAIN-CRITICAL DECISION POINT\(S\) - (.*?)\s*$/m), etopsRule: g(/\b(?:ETOPS|EDTO) (\d+) MIN\b/), depI: iata[0], destI: iata[1], blk: (g(/BLK:(\d{4})/) || '').replace(/(\d\d)(\d\d)/, '$1:$2'),
+    plnId: g(/PLN ID (\d+)/), terrain: g(/TERRAIN-CRITICAL DECISION POINT\(S\) - (.*?)\s*$/m), etopsRule: g(/\b(?:ETOPS|EDTO) (\d+) MIN\b/), depI: iata[0], destI: iata[1], depOff: offs[0] ?? null, destOff: offs[1] ?? null, blk: (g(/BLK:(\d{4})/) || '').replace(/(\d\d)(\d\d)/, '$1:$2'),
   };
 }
 
@@ -247,7 +249,7 @@ function parseCore(pages) {
 // and REMF - MIN DIV. Each rule: [regex with groups, colour per group ('' = skip)].
 const P1_RULES = [
   [/^(TK\d+)\s+(\d{2}[A-Z]{3}\d{2})\(S\)/, ['y', 'y']],
-  [/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/P/, ['y']],
+  [/[A-Z]{4}\/[A-Z]{3}\s+(\d{4})\/[PM]/, ['y']],
   [/(FC VALID \d{6} TO \d{6})/, ['y']],
   [/^CS:(\S+\s+\S+)/, ['y']],
   [/^(PLN ID) (\d+)\s+([A-Z0-9]{4,6})\//, ['b', 'y', 'y']],
@@ -370,16 +372,17 @@ function markRouteOceanic(p, rte, oceanic, A, known = new Set()) {
 }
 function highlightPlanPages(pages, A, core) {
   let rte = null, p1 = null;
+  const copies = [];                                    // some OFPs carry page 1 twice: mark every copy
   for (const p of pages) {
     const t = pageText(p);
-    if (/OPERATIONAL FLIGHT PLAN PAGE 1\//.test(t)) { p1 = p; rte = markPage1(p, A, core); }
+    if (/OPERATIONAL FLIGHT PLAN PAGE 1\//.test(t)) { const r = markPage1(p, A, core); copies.push({ p, rte: r }); if (!p1) { p1 = p; rte = r; } }
     if (/\(FPL-/.test(t)) for (const L of p.lines)
       if (/^\*FILED\*|^-[A-Z0-9]{4}\/[A-Z]-|^-PBN\/|^-STD-|^-[A-Z]{4}\d{4}\b/.test(L.text)) A.hl(p.n, lineRect(L));
     if (/AIRPORT LIST - SUITABILITY TIMES/.test(t)) for (const L of p.lines) A.hlMatch(p, L, /\b\d{4}-\d{4}\b/);
     if (/WX WINDOW|SUITABILITY/.test(t) && !/AIRPORT LIST/.test(t)) for (const L of p.lines) if (/WX WINDOW|ETP|EEP|EXP|TERRAIN/.test(t)) A.hlMatch(p, L, /\b\d{4}-\d{4}\b/);
     if (/^Plan ID \d/m.test(t)) for (const L of p.lines) A.hlMatch(p, L, /^Plan ID \d+/);
   }
-  return { p1, rte };
+  return { p1, rte, copies };
 }
 
 /* ---------------- nav log ---------------- */
@@ -1392,7 +1395,7 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   const fplRef = lib.fplRef?.pages?.length ? lib.fplRef : null;
   const fpl = annotateFpl(pages, A, { lineRect, spanRect, refKey: fplRef ? 'FPL:GEN' : null });
   const oceanic = annotateOceanic(nav, pages, A, { spanRect, known: OCEANIC_FIXES });
-  if (P1.p1) markRouteOceanic(P1.p1, P1.rte, oceanic, A, OCEANIC_FIXES);
+  for (const c of P1.copies || []) markRouteOceanic(c.p, c.rte, oceanic, A, OCEANIC_FIXES);
   for (const p of pages) for (const L of p.lines) if (/^\S+\s+(?:EEP|ETP|EXP)\d/.test(L.text) && p.lines.some(l => /^AWY\s+WPT/.test(l.text))) A.hl(p.n, lineRect(L));
 
   onProgress('NOTAMs', 0.45);
@@ -1505,6 +1508,6 @@ export async function reviewOFP({ ofpBytes, pdfjs, PDFLib, lib = {}, ocr, settin
   onProgress('Done', 1);
   return {
     pdf: built.bytes, fileName: `${core.flt}_${core.date}_REVIEWED.pdf`,
-    report: { nb: 1 + FD.nPages, core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), fir: { pages: FD.nPages, rev: FD.rev, missing: FD.missing, absent: FD.absent, events: FD.events.map(e => ({ n: e.n, time: e.time, label: e.label, kind: e.kind, state: e.state, txt: e.txt })) }, wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
+    report: { nb: 1 + FD.nPages, core: { ...core, std: core.std?.toISOString(), sta: core.sta?.toISOString(), etd: core.etd?.toISOString(), eta: core.eta?.toISOString() }, window: W.map(d => d.toISOString()), firSeq, states: states.map(s => ({ state: s.state, firs: s.firs, region: s.j?.region, diff: s.j ? rng(s.j.diff) : null, emerg: s.j ? rng(s.j.emerg) : null, rules: s.j ? rng(s.j.rules) : null, heads: s.j?.heads })), fir: { pages: FD.nPages, rev: FD.rev, missing: FD.missing, absent: FD.absent, auto: FD.auto, events: FD.events.map(e => ({ n: e.n, time: e.time, label: e.label, kind: e.kind, state: e.state, txt: e.txt })) }, wx, sigwx: sig.res.map(r => ({ ...r, vt: r.vt?.toISOString(), f0: r.f0?.toISOString(), f1: r.f1?.toISOString() })), gs: sig.gs, charts: charts.map(c => ({ page: c.page, vt: c.vt?.toISOString() || null, ocr: (c.ocr || '').slice(0, 300), wpts: chartRouteMap(c, nav, core).length })), mel: melItems.map(m => ({ ref: m.ref, desc: m.desc, type: m.lk?.type || null, cat: m.lk?.cat || null, remark: m.lk?.remark || '', flags: m.lk?.flags || '', melType: mtype, melPages: rng(m.lk?.refs.mel || []), ddgPages: rng([...(m.lk?.refs.ddg || []), ...(m.lk?.refs.sup || [])]), cdlPages: rng(m.lk?.refs.cdl || []), mmel: (m.lk?.mmel || []).map(x => x.ref), appendixPage: T['MEL:' + m.ref] || null })), oceanic: oceanic.slice(0, 1), sources: lib.sources || [], notams: { crit: NT.crit, nin: NT.nin, nout: NT.nout }, raim, fuelStats, links: built.links, verify, annCount: A.list.length, fpl: { found: fpl.found, item10: fpl.item10, firs: fpl.firs, ref: !!fplRef }, moca: { limit: S.mocaHl, legs: mocaU.length, max: mocaMax ? { v: mocaMax.v, wpt: mocaMax.wpt, awy: mocaMax.awy } : null } },
   };
 }

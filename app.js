@@ -1,4 +1,5 @@
 import { reviewOFP, indexJeppPage, DEFAULT_SETTINGS, melSection, readRevision } from './engine.js';
+import { renderTools } from './tools.js';
 
 {
 const pdfjsLib = window.pdfjsLib;
@@ -230,8 +231,9 @@ function route() {
   const plan = h.startsWith('plan-') ? h.slice(5) : null;
   $('v-home').classList.toggle('hidden', h !== 'home');
   $('v-library').classList.toggle('hidden', h !== 'library');
+  $('v-tools').classList.toggle('hidden', !h.startsWith('tools'));
   $('v-plan').classList.toggle('hidden', !plan);
-  document.querySelectorAll('.tabs a').forEach(a => a.setAttribute('aria-current', (a.dataset.tab === h || (plan && a.dataset.tab === 'home')) ? 'page' : 'false'));
+  document.querySelectorAll('.tabs a').forEach(a => a.setAttribute('aria-current', (a.dataset.tab === h || (plan && a.dataset.tab === 'home') || (h.startsWith('tools') && a.dataset.tab === 'tools')) ? 'page' : 'false'));
   render();
 }
 addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
@@ -240,6 +242,7 @@ function render() {
   if (h === 'home') renderHome();
   else if (h === 'library') renderLibrary();
   else if (h.startsWith('plan-')) renderPlan(h.slice(5));
+  else if (h.startsWith('tools')) { const el = $('v-tools'); const np = String(Object.keys(plans).length); if (el.dataset.tab !== h || el.dataset.np !== np || !el.innerHTML) { el.dataset.tab = h; el.dataset.np = np; renderTools(el, h.split('-')[1], plans); } }
 }
 
 /* ---------------- home ---------------- */
@@ -321,6 +324,7 @@ function renderPlan(id) {
     ${r.fir?.events?.length ? `<div class="scroll"><table><thead><tr><th>#</th><th>Saat</th><th>Ne zaman</th><th>Yapılacak</th></tr></thead><tbody>${r.fir.events.map(e => `<tr><td><b>${e.n}</b></td><td class="mono">${esc(e.time)}</td><td><span class="pill ${e.kind === 'cpdlc' ? 'info' : e.kind === 'level' ? 'warn' : 'no'}">${esc(e.label)}</span></td><td style="font-size:14px">${esc(e.txt)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Sınırlardan önce özel çağrı gerekmiyor (ICAO STD) veya ülke henüz derlenmedi.</p>'}
     ${r.fir?.missing?.length ? `<p class="sub">Henüz derlenmemiş ülkeler (yalnızca Jeppesen sayfa referansı): ${esc(r.fir.missing.join(', '))}</p>` : ''}
     ${r.fir?.absent?.length ? `<p class="sub">Jeppesen cildi kütüphanede yok: ${esc(r.fir.absent.join(', '))}</p>` : ''}
+    ${r.fir?.auto?.length ? `<p class="sub">Otomatik çıkarılan, gözden geçirilmemiş kurallar (doğrula): ${esc(r.fir.auto.join(', '))}</p>` : ''}
     <p class="sub">Ülke bazında giriş, en-route, contingency ve haberleşme arızası kuralları PDF'in 2. sayfasından itibaren.</p>
     ${r.fpl?.firs?.length ? `<p class="sub">FPL EET/: ${r.fpl.firs.map(f => esc(f.fir + ' ' + f.eet)).join(' · ')}</p>` : ''}
     ${r.states.map(s => `<div class="alert ${s.region ? (s.diff && s.diff !== '-' ? 'warn' : 'ok') : ''}"><b>${esc(s.state || '?')}</b> (${esc(s.firs.join(' '))}) — ${s.region ? `${s.diff && s.diff !== '-' ? 'ICAO DIFF s.' + esc(s.diff) : 'ICAO STD'} · Emergency s.${esc(s.emerg)} · ${esc(s.region)}` : 'NOT FOUND IN DOC - MANUAL CHECK (Jeppesen bölgesi yüklü değil)'}</div>`).join('')}

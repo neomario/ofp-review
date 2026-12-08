@@ -17,7 +17,7 @@ const C = {
   r: [0.753, 0.086, 0.114], rBg: [0.988, 0.922, 0.925],
   b: [0.043, 0.361, 0.678], bBg: [0.933, 0.953, 0.984], bBar: [0.88, 0.92, 0.97],
 };
-const W1 = s => String(s ?? '').replace(/[–—]/g, '-').replace(/°/g, ' deg').replace(/[^\x20-\x7E\xB7]/g, '?');
+const W1 = s => String(s ?? '').replace(/[–—−]/g, '-').replace(/°/g, ' deg').replace(/[‘’´`]/g, "'").replace(/[“”]/g, '"').replace(/[•●]/g, '-').replace(/…/g, '...').replace(/\u00a0/g, ' ').replace(/[^\x20-\x7E\xB7]/g, '?');
 const pad2 = n => String(n).padStart(2, '0');
 const hhmm = d => pad2(d.getUTCHours()) + pad2(d.getUTCMinutes());
 const MIN = 60e3;
@@ -68,12 +68,13 @@ export function buildFirReport({ core, cross, nav, lookup, appendixKeys, lib, tk
       const time = `${c.min == null ? '~' : ''}${hhmm(a)}${b ? '-' + hhmm(b) : ''}Z`;
       let txt = c.txt;
       if (c.pts) { const hit = Object.keys(c.pts).filter(p => route.has(p)); if (hit.length) txt += ` Route: ${hit.map(p => p + ' ' + c.pts[p]).join(', ')}.`; }
-      events.push({ cross: i, at: a, kind: c.kind || 'call', label, time, txt, state: st, exit });
+      events.push({ cross: i, at: a, kind: c.kind || 'call', label, time, txt: (DB.states[st]?.auto ? '[AUTO - VERIFY] ' : '') + txt, state: st, exit });
     };
-    if (change && prev.state && DB.states[prev.state]) for (const c of DB.states[prev.state].calls) if (c.at === 'exit' || c.at === 'both') if (!c.fir) add(c, prev.state, true);
+    const PR = change && prev.state ? DB.states[prev.state] : null;
+    if (PR) for (const c of PR.calls) if ((c.at === 'exit' || c.at === 'both') && !c.fir && (!PR.auto || c.ev)) add(c, prev.state, true);
     const R = cur.state && DB.states[cur.state];
     if (R) for (const c of R.calls) {
-      if (c.at === 'exit') continue;
+      if (c.at === 'exit' || (R.auto && !c.ev)) continue;
       if (c.fir ? !(cur.code || '').startsWith(c.fir) : !change) continue;
       if (c.frm && !c.frm.includes(prev.state)) continue;
       add(c, cur.state, false);
@@ -89,7 +90,7 @@ export function buildFirReport({ core, cross, nav, lookup, appendixKeys, lib, tk
       const R = c.state ? DB.states[c.state] : null;
       const j = !R && c.stRaw ? lookup(c.stRaw) : null;
       card = { key, state: c.state || `UNKNOWN STATE (${c.code})`, firs: [], R, j, cat: R ? (hasDiff(R) ? 'diff' : 'std') : 'none', jkey: appendixKeys.has('JEPP:' + c.state) ? 'JEPP:' + c.state : null };
-      if (R) card.src = `Jepp ${DB.regions[R.region]?.name || R.region} - rules p.${R.pages.rules}${R.pages.emerg ? ' - emergency p.' + R.pages.emerg : ''}`;
+      if (R) card.src = `${R.auto ? 'AUTO-EXTRACT - ' : ''}Jepp ${DB.regions[R.region]?.name || R.region} - rules p.${R.pages.rules}${R.pages.emerg ? ' - ICAO diff p.' + R.pages.emerg : ''}`;
       else if (j) card.src = `Jepp ${j.region} - rules p.${rng(j.rules)}${j.emerg.length ? ' - emergency p.' + rng(j.emerg) : ''}`;
       cards.push(card);
     }
@@ -103,8 +104,8 @@ export function buildFirReport({ core, cross, nav, lookup, appendixKeys, lib, tk
     const status = !L ? 'MISSING' : !L.rev ? 'UNKNOWN' : L.rev.replace(/\s+/g, ' ').toUpperCase() === cur.issue.toUpperCase() ? 'OK' : 'DIFF';
     return { slot, name: cur.name, issue: cur.issue, lib: L?.rev || null, status };
   });
-  const missing = cards.filter(k => !k.R && k.j).map(k => k.state), absent = cards.filter(k => !k.R && !k.j).map(k => k.state);
-  return { flt: core.flt, route: `${core.dep}-${core.dest}`, date: core.date, tko, t1, gs: Math.round(gs), cross, events, cards, rev, missing, absent, icao: DB.icao, nPages: 0 };
+  const missing = cards.filter(k => !k.R && k.j).map(k => k.state), absent = cards.filter(k => !k.R && !k.j).map(k => k.state), auto = cards.filter(k => k.R?.auto).map(k => k.state);
+  return { flt: core.flt, route: `${core.dep}-${core.dest}`, date: core.date, tko, t1, gs: Math.round(gs), cross, events, cards, rev, missing, absent, auto, icao: DB.icao, nPages: 0 };
 }
 
 /* draws the section into out at index start; out = null -> dry run (page count only) */
@@ -145,7 +146,7 @@ export function drawFirReport(out, { fB, fR, fC, rgb }, D, links = [], start = 1
       rtext(`${D.flt || ''}  ${D.route}`, PW - M, 8.5, 8, fR, 'navySub');
       t = 32;
     }
-    text('Paraphrased extract of the Jeppesen e-AWM - always confirm against the current Jeppesen pages and NOTAMs.', M, PH - 20, 6, fR, 'grey');
+    text('Extract of the Jeppesen e-AWM (curated, or AUTO = automatic, not reviewed) - always confirm against the current Jeppesen pages and NOTAMs.', M, PH - 20, 6, fR, 'grey');
     rtext(`FIR & CONTINGENCY  ${pi + 1} / ${N}`, PW - M, PH - 20, 6, fB, 'grey');
   };
   const need = h => { if (t + h > BOT) newPage(); };
@@ -157,16 +158,16 @@ export function drawFirReport(out, { fB, fR, fC, rgb }, D, links = [], start = 1
   const revRows = D.rev.length ? D.rev : [{ status: 'NONE' }];
   for (const r of revRows) {
     const tone = r.status === 'OK' ? 'g' : r.status === 'DIFF' ? 'r' : 'a';
-    const msg = r.status === 'OK' ? `JEPPESEN ${r.name}: rules curated from ${r.issue} - library holds the same issue.`
+    const msg = r.status === 'OK' ? `JEPPESEN ${r.name}: rules read from ${r.issue} - library holds the same issue.`
       : r.status === 'DIFF' ? `JEPPESEN ${r.name}: library ${r.lib} / curated ${r.issue} - REVISION CHANGED, verify the State pages.`
         : r.status === 'MISSING' ? `JEPPESEN ${r.name}: not in the library - curated rules (${r.issue}) shown, revision cannot be checked.`
           : r.status === 'UNKNOWN' ? `JEPPESEN ${r.name}: library issue not readable - curated from ${r.issue}, check manually.`
-            : 'No curated State on this route - Jeppesen page references only (curated so far: Eastern Europe / Asia).';
+            : 'No State rules on this route - Jeppesen page references only.';
     rect(M, t, CW, 15, tone + 'Bg'); rect(M, t, 3, 15, tone);
     text(fit(msg, 7.2, fB, CW - 14), M + 9, t + 4, 7.2, fB, tone);
     t += 18;
   }
-  const notes = [D.missing.length ? `Not curated yet (Jeppesen page references shown): ${D.missing.join(', ')}.` : '', D.absent.length ? `Jeppesen volume not in the library: ${D.absent.join(', ')}.` : ''].filter(Boolean).join('  ');
+  const notes = [D.auto?.length ? `Automatic extract from the Jeppesen text, not reviewed - verify: ${D.auto.join(', ')}.` : '', D.missing.length ? `Not curated yet (Jeppesen page references shown): ${D.missing.join(', ')}.` : '', D.absent.length ? `Jeppesen volume not in the library: ${D.absent.join(', ')}.` : ''].filter(Boolean).join('  ');
   if (notes) {
     const L = wrap(notes, 6.8, fR, CW);
     L.forEach((ln, k) => text(ln, M, t + k * 8.4, 6.8, fR, 'grey')); t += L.length * 8.4 + 4;
@@ -267,12 +268,13 @@ export function drawFirReport(out, { fB, fR, fC, rgb }, D, links = [], start = 1
         : { h: 'NOT FOUND', c: 'r', items: ['Jeppesen volume for this State is not in the library - NOT FOUND IN DOC - MANUAL CHECK.'] });
       return rows;
     }
-    if (!hasDiff(R)) { rows.push({ h: 'ICAO STD', c: 'g', items: ['No State difference for entry, en route, contingency or communication failure (general ICAO conformity).'] }); if (R.notes.length) rows.push({ h: 'NOTES', c: 'navy', items: R.notes }); return rows; }
+    const AS = R.auto ? 'Nothing found by the automatic extract - ICAO STD assumed, verify.' : null;
+    if (!hasDiff(R)) { rows.push({ h: 'ICAO STD', c: 'g', items: [R.auto ? `Automatic extract found no State difference${R.icao ? ' (Jeppesen: general ICAO conformity)' : ''} - verify the Jeppesen pages.` : 'No State difference for entry, en route, contingency or communication failure (general ICAO conformity).'] }); if (R.notes.length) rows.push({ h: 'NOTES', c: 'navy', items: R.notes }); return rows; }
     if (R.calls.length) rows.push({ h: 'CALLS / LOGON', c: 'r', items: R.calls.map(c => `[${(KIND[c.kind] || KIND.call).t}] ${c.txt}`) });
-    rows.push({ h: 'ENTRY / EXIT', c: 'navy', items: R.entry, std: D.icao.entry });
-    rows.push({ h: 'EN ROUTE', c: 'navy', items: R.enroute, std: 'ICAO STD.' });
-    rows.push({ h: 'CONTINGENCY', c: 'navy', items: R.contingency, std: 'ICAO STD - turn at least 30 deg, 5 NM parallel offset, then change level (see ICAO box).', off: R.offset });
-    rows.push({ h: 'COMM FAILURE', c: 'navy', items: R.commfail, std: 'ICAO STD.' });
+    rows.push({ h: 'ENTRY / EXIT', c: 'navy', items: R.entry, std: AS || D.icao.entry });
+    rows.push({ h: 'EN ROUTE', c: 'navy', items: R.enroute, std: AS || 'ICAO STD.' });
+    rows.push({ h: 'CONTINGENCY', c: 'navy', items: R.contingency, std: AS || 'ICAO STD - turn at least 30 deg, 5 NM parallel offset, then change level (see ICAO box).', off: R.offset });
+    rows.push({ h: 'COMM FAILURE', c: 'navy', items: R.commfail, std: AS || 'ICAO STD.' });
     if (R.ats.length) rows.push({ h: 'ATS DISRUPTION', c: 'navy', items: R.ats });
     if (R.notes.length) rows.push({ h: 'NOTES', c: 'navy', items: R.notes });
     return rows;
@@ -313,7 +315,7 @@ export function drawFirReport(out, { fB, fR, fC, rgb }, D, links = [], start = 1
     const srcW = width(card.src || '', 6.2, fR);
     const firTxt = card.firs.length ? 'FIR ' + card.firs.join(' ') : '';
     text(fit(firTxt, 6.8, fB, Math.max(20, M + CW - 8 - bw - srcW - 10 - nx)), nx, t0 + 4.6, 6.8, fB, 'ink2');
-    if (card.src) rtext(card.src, M + CW - 8 - bw, t0 + 4.8, 6.2, fR, 'grey');
+    if (card.src) rtext(card.src, M + CW - 8 - bw, t0 + 4.8, 6.2, card.R?.auto ? fB : fR, card.R?.auto ? 'a' : 'grey');
     if (card.jkey) { const bx = M + CW - 4 - 54; rect(bx, t0 + 2, 54, 11, 'bBg', 'b', 0.9); ctext('OPEN JEPP', bx + 27, t0 + 4.3, 6.5, fB, 'b'); link(bx, t0 + 2, 54, 11, card.jkey); }
     let y = t0 + 17;
     for (const r of rows) {
