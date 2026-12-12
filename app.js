@@ -367,12 +367,12 @@ function renderPlan(id) {
 /* ---------------- library ---------------- */
 function slotCard(s, cat) {
   const g = slotGroup(cat, s.slot), d = g ? derived[g.tid] : null, t = g ? texts[g.tid] : null;
-  const st = !g ? '<span class="pill no">MISSING</span>' : !t ? '<span class="pill warn">NO TEXT</span>' : `<span class="pill ok">${g.pages || '?'} PAGES${d?.states ? ' · ' + d.states + ' STATES' : ''}${d?.fpl?.length ? ' · FPL' : ''}</span>`;
+  const st = !g ? (cat === 'lido' ? '<span class="pill plain">OPTIONAL</span>' : '<span class="pill no">MISSING</span>') : !t ? '<span class="pill warn">NO TEXT</span>' : `<span class="pill ok">${g.pages || '?'} PAGES${d?.states ? ' · ' + d.states + ' STATES' : ''}${d?.fpl?.length ? ' · FPL' : ''}</span>`;
   const key = cat + ':' + (s.slot || '');
   const prep = g && cat !== 'lido' ? `<button data-prep="${esc(g.tid)}" data-kind="${cat === 'jepp' ? 'jepp' : 'mel'}">Rebuild index</button>` : '';
   return `<div class="card slot"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span class="k">${s.no}</span>${st}</div>
     <b>${esc(s.n)}</b>
-    <span class="f">${g ? esc(g.name) + ' · ' + day(g.at) + (g.parts.length > 1 ? ` · ${g.parts.length} parts` : '') : esc(s.d || 'Not loaded yet')}</span>
+    <span class="f">${g ? esc(g.name) + ' · ' + day(g.at) + (g.parts.length > 1 ? ` · ${g.parts.length} parts` : '') : esc(s.d || 'Not loaded yet') + (cat === 'lido' ? ' · only if you use Lido' : '')}</span>
     ${d?.rev ? `<span class="rev">${esc(d.rev)}</span>` : g && t && !d && cat !== 'lido' ? '<span class="sub" style="font-size:13px">Index is built at the first review</span>' : ''}
     ${d?.counts ? `<span class="sub" style="font-size:13px">MEL ${d.counts.MEL || 0} · DDG ${d.counts.DDG || 0} · CDL ${d.counts.CDL || 0} pages</span>` : ''}
     ${d?.warn ? `<span class="w">⚠︎ ${esc(d.warn)}</span>` : ''}

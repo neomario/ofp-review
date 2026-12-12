@@ -3,7 +3,7 @@
 // cache, and only then replaces the old one. Pages are always served from one complete version, so old and new
 // files are never mixed. The library and plans live in IndexedDB and are never touched here.
 // Bump VERSION on every change to the app files.
-const VERSION = 'ofp-review-v14';
+const VERSION = 'ofp-review-v15';
 const FILES = ['./', './index.html', './app.js', './engine.js', './fpl.js', './mel.js', './brief1.js', './oceanic.js', './firreport.js', './fir_rules.js', './tools.js', './local-shim.js', './manifest.webmanifest', './logo.svg', './icon-180.png', './icon-192.png', './icon-512.png',
   './pdf.min.js', './pdf.worker.min.js', './pdf-lib.min.js', './tesseract.min.js', './tesseract-worker.min.js',
   './tesseract-core-simd-lstm.wasm.js', './tesseract-core-lstm.wasm.js', './eng.traineddata.b64.txt'];
