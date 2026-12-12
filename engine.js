@@ -20,14 +20,14 @@ const fmtDZ = d => pad2(d.getUTCDate()) + MONN[d.getUTCMonth()] + ' ' + fmtZ(d);
 const H = 3600e3;
 
 export const DEFAULT_SETTINGS = {
-  // WX_LIMITS (OM-A 8.1.2.8 wind table; 8.1.2.3 planning minima rows)
+  // WX limits (OM Part A wind table and planning minima)
   wind: { // RWYCC: [crosswind incl gust, tailwind]
     6: [30, 10], 5: [25, 10], 4: [20, 10], 3: [15, 10], 2: [10, 5], 1: [0, 0], 0: [0, 0]
   },
   maxWind: 50,
   // assumed approach capability when charts are not in the library
   assumedDA: 200, assumedRVR: 550,          // CAT I ILS
-  planIncFt: 150, planIncM: 450,            // Table 4 Row 2 (one usable type B)
+  planIncFt: 150, planIncM: 450,            // planning increment (one usable type B approach)
   sigwxHalfValidity: 3,                     // hours either side of chart VT
   mocaHl: 100,                              // highlight nav-log MOCA above this (hundreds of ft)
 };
@@ -244,7 +244,7 @@ function parseCore(pages) {
 }
 
 /* ---------------- Plan page highlights ---------------- */
-// Page 1 follows Emre's marked-up sample (TK298 03DEC26): values yellow, labels light blue, MAXS / RT orange,
+// Page 1 follows the marked-up sample OFP: values yellow, labels light blue, MAXS / RT orange,
 // ERA green, highest flight level red, extra-fuel rows orange when > 0; red notes for FC validity, TAXI+APU
 // and REMF - MIN DIV. Each rule: [regex with groups, colour per group ('' = skip)].
 const P1_RULES = [
@@ -506,7 +506,7 @@ function parseMet(pages, core, apList, A, rwyccMap, S) {
         cur.last = null; continue;
       }
       if (!cur) continue;
-      if (/^\$B|^Dispatch MET|^\d{2}[A-Z]{3}\d{2} THY|^_{5}|^THY\d+ \d{2}[A-Z]{3}\d{2}/.test(L.text)) continue;
+      if (/^\$B|^Dispatch MET|^\d{2}[A-Z]{3}\d{2} [A-Z]{3}\d*\b|^_{5}|^[A-Z]{3}\d+ \d{2}[A-Z]{3}\d{2}/.test(L.text)) continue;
       let m; RWY_RX.lastIndex = 0;
       if (!cur.reports.length && (m = [...L.text.matchAll(RWY_RX)]).length) { for (const x of m) cur.rwys.push(+x[1], +x[3]); continue; }
       if (/^(METAR|SPECI|SA|TAF|FT)\b/.test(L.text)) { cur.last = { kind: /^(TAF|FT)/.test(L.text) ? 'TAF' : 'OBS', segs: [] }; cur.reports.push(cur.last); }
@@ -658,7 +658,7 @@ function parseNotams(pages) {
         cur = { id: h[1], ap, page: p.n, hdr: spanRect(Ls[i], idx, idx + h[0].length), start: pd(s0), end: pd(e0), lines: [], p };
         out.push(cur); i++; continue;
       }
-      if (cur && !/^(Official Pilot Briefing|Trans ID|THY\d+ \d{2}[A-Z]{3}\d{2}|Page \d)/.test(s)) cur.lines.push({ p, L: Ls[i] });
+      if (cur && !/^(Official Pilot Briefing|Trans ID|[A-Z]{3}\d+ \d{2}[A-Z]{3}\d{2}|Page \d)/.test(s)) cur.lines.push({ p, L: Ls[i] });
     }
   }
   for (const n of out) {
@@ -866,7 +866,7 @@ function checkFuelStats(pages, A) {
   for (const p of pages) {
     // rotated (landscape) pages have no horizontal lines: fall back to the raw text items
     const t = pageText(p) || p.items.map(i => i.s).join('\n');
-    // company "Fuel Efficiency Briefing Page": delta burn (actual - plan) per flight segment
+    // OFP "Fuel Efficiency Briefing Page": delta burn (actual - plan) per flight segment
     if (/Fuel Efficiency Briefing|DELTA FUEL BURN/i.test(t)) {
       if (!/DELTA FUEL BURN|FLIGHT SEGMENTS/i.test(t)) continue;          // the map-only second page
       const rxV = /^\(?[+-]?\d[\d']*(?:\.\d+)?\s?(?:kg|NM|min|%)\)?$/i;

@@ -8,7 +8,7 @@ Open: https://neomario.github.io/ofp-review/
 - Adds a one-page General Briefing as page 1 of the plan: flight header, critical alerts, FIRs, weather vs. limits, SIGWX, MEL, NOTAMs and fuel.
 - Marks the plan itself:
   - FIRs and MOCA above 100.
-  - The WX window next to each airport, with METAR/TAF checked against the OM-A limits.
+  - The WX window next to each airport, with METAR/TAF checked against the OM Part A limits.
   - NOTAMs tagged IN EFFECT / OUT OF PERIOD.
   - RAIM alerts and SIGWX areas.
   - FPL Item 10/18/19 decoded.

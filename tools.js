@@ -178,7 +178,7 @@ function convCalc(st) {
 }
 
 /* ---------------- China metric levels on the world (ICAO) RVSM table ---------------- */
-// Jeppesen Eastern Europe (Issue 26 NOV 26): ATC data China p.584, China rules p.988, Russia / China FL transition p.178-181.
+// Source: Jeppesen (China ATC data and rules, Russia / China FL transition).
 // [metres, flight level flown in feet, RVSM]
 const CN_EAST = [[16100, 529], [14900, 489], [13700, 449], [12500, 411, 1], [11900, 391, 1], [11300, 371, 1], [10700, 351, 1], [10100, 331, 1], [9500, 311, 1], [8900, 291, 1],
   [8100, 266], [7500, 246], [6900, 226], [6300, 207], [5700, 187], [5100, 167], [4500, 148], [3900, 128], [3300, 108], [2700, 89], [2100, 69], [1500, 49]];
@@ -233,7 +233,7 @@ function rvsmHTML(st) {
       <li>Inside RVSM (8 900–12 500 m) China levels are the ICAO levels plus 100 ft, so the semicircle rule matches the world table one to one. Below 8 900 m the 600 m steps drift from ICAO by up to a few hundred feet — the difference is shown under each FL.</li>
       <li>Because of rounding the avionics metre display never matches the cleared metres exactly; the difference never exceeds 30 m.</li>
       <li>The same metric FLAS applies in Mongolia (Ulaanbaatar FIR). North Korea (Pyongyang FIR) uses RVSM in feet.</li>
-      <li>Source: Jeppesen Eastern Europe Issue 26 NOV 26 — ATC data China p.584, China rules p.988, Russia/China FL transition p.178–181. Use Jeppesen for border transition tables.</li></ul></div>`;
+      <li>Source: Jeppesen (China ATC data and rules, Russia / China FL transition). Use Jeppesen for border transition tables.</li></ul></div>`;
 }
 function rvsmCalc(st) {
   const q = ($('cnq').value || '').toUpperCase().replace(/[\s,]/g, '');
@@ -309,7 +309,7 @@ function restCalc(R) {
     <div class="tl-card scroll" style="padding:4px 8px"><table><thead><tr><th>#</th><th>Resting</th><th>Start UTC</th><th>End UTC</th><th>Length</th><th>At controls</th><th>Dep LT</th><th>Arr LT</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td><b>${r.k}</b></td><td><span class="tl-dot" style="background:${pal[ppl.indexOf(r.who) % pal.length]}"></span><b>${esc(r.who)}</b></td><td class="mono"><b>${hm(r.a)}</b></td><td class="mono"><b>${hm(r.b)}</b></td><td class="mono">${dur(r.b - r.a)}</td><td>${esc(r.ctl || '–')}</td><td class="mono">${lt(r.a, dO)}–${lt(r.b, dO)}</td><td class="mono">${lt(r.a, aO)}–${lt(r.b, aO)}</td></tr>`).join('')}
     </tbody></table></div>
-    <div class="tl-row" style="margin-top:10px"><button type="button" id="rcopy">${icon('copy', 18)}Copy text</button><span class="tl-hint" style="align-self:center;margin:0">Equal split; periods rounded down to ${rd} min. Company FTL rules and the commander's decision apply.</span></div>`;
+    <div class="tl-row" style="margin-top:10px"><button type="button" id="rcopy">${icon('copy', 18)}Copy text</button><span class="tl-hint" style="align-self:center;margin:0">Equal split; periods rounded down to ${rd} min. OM Part A FTL rules and the commander's decision apply.</span></div>`;
   $('rcopy').onclick = () => copy($('rcopy'), txt);
 }
 

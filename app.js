@@ -19,7 +19,7 @@ const MEL_SLOTS = [
 ];
 const JEPP = [['general', 'General', 'ICAO FPL Item 10/18/19 codes'], ['africa', 'Africa'], ['eeasia', 'Eastern Europe / Asia'], ['europe', 'Europe'], ['mideast', 'Middle East'], ['namerica', 'North America'], ['pacific', 'Pacific'], ['samerica', 'South America']]
   .map(([k, n, d], i) => ({ k, cat: 'jepp', slot: k, n, d: d || '', no: '30-' + (i + 1) }));
-const OTHER = { wx: 'WX limits', parta: 'Part A', partb: 'Part B', partc: 'Part C', sample: 'Sample plan', ofp: 'OFP', reg: 'Regulation', other: 'Other' };
+const OTHER = { wx: 'WX limits', parta: 'OM Part A', partb: 'OM Part B', partc: 'OM Part C', sample: 'Sample plan', ofp: 'OFP', reg: 'Regulation', other: 'Other' };
 
 let db = null, assets = null;
 let docs = [], texts = {}, derived = {}, plans = {}, settings = { ...DEFAULT_SETTINGS };
@@ -391,7 +391,7 @@ function renderLibrary() {
     <input type="file" accept="application/pdf,.pdf" multiple id="bulkIn"></label>
   <div class="card sec"><h2>MEL / DDG / MMEL / CDL</h2><p class="sub">773ER / 77W / 777F → 777 · 789 → 787. MEL, DDG (MMEL section 2) and CDL pages are separated automatically.</p><div class="lgrid" style="margin-top:12px">${MEL_SLOTS.map(s => slotCard(s, s.cat)).join('')}</div></div>
   <div class="card sec"><h2>Jeppesen · State Rules &amp; Emergency</h2><p class="sub">ICAO differences and emergency sections for overflown FIRs. General is the source of the ICAO FPL codes.</p><div class="lgrid" style="margin-top:12px">${JEPP.map(s => slotCard(s, 'jepp')).join('')}</div></div>
-  <div class="card sec"><h2>Limits</h2><p class="sub">OM-A 8.1.2.8 wind table and Table 4 planning minima. Change them here if Part A is revised.</p>
+  <div class="card sec"><h2>Limits</h2><p class="sub">Wind table and planning minima from OM Part A. Change them here when OM Part A is revised.</p>
     <div class="scroll" style="margin-top:10px"><table><thead><tr><th>RWYCC</th><th>Crosswind (kt)</th><th>Tailwind (kt)</th></tr></thead><tbody>
       ${[6, 5, 4, 3, 2, 1].map(k => `<tr><td class="mono">${k}</td>${k <= 1 ? '<td>OPS NOT PERMITTED</td><td>-</td>' : `<td><input type="number" min="0" max="50" data-w="${k}:0" value="${S.wind[k][0]}"></td><td><input type="number" min="0" max="20" data-w="${k}:1" value="${S.wind[k][1]}"></td>`}</tr>`).join('')}
     </tbody></table></div>
@@ -399,7 +399,7 @@ function renderLibrary() {
       ${[['maxWind', 'Max surface wind (kt)'], ['assumedDA', 'Assumed DA (ft)'], ['assumedRVR', 'Assumed RVR (m)'], ['planIncFt', 'Planning increment (ft)'], ['planIncM', 'Planning increment (m)'], ['mocaHl', 'MOCA highlight limit'], ['sigwxHalfValidity', 'SIGWX VT ± hours']].map(([k, n]) => `<label>${n}<input type="number" data-s="${k}" value="${S[k]}"></label>`).join('')}
     </div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="pri" data-act="saveS">Save limits</button><button data-act="resetS">Restore defaults</button></div></div>
-  <div class="card sec"><h2>Other documents</h2><p class="sub">Part A / B, WX limits, sample plans. The review engine does not use these; they are kept for reference.</p>
+  <div class="card sec"><h2>Other documents</h2><p class="sub">OM Part A / B, WX limits, sample plans. The review engine does not use these; they are kept for reference.</p>
     ${others.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Document</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>${others.map(g => `<tr><td>${esc(g.title || g.name)}</td><td>${esc(OTHER[g.cat] || g.cat)}</td><td class="mono">${(g.size / 1048576).toFixed(1)} MB${g.parts.length > 1 ? ' · ' + g.parts.length + ' parts' : ''}</td><td style="white-space:nowrap">${g.parts.length === 1 ? `<a class="btn" href="/_blob/${esc(g.parts[0].asset)}" target="_blank" rel="noopener">Open</a> ` : ''}<button class="danger" data-rm="${esc(g.tid)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">None.</p>'}
     <label class="btn" style="margin-top:10px;position:relative">Add document<input type="file" accept="application/pdf,.pdf" data-up="other:" style="position:absolute;width:1px;height:1px;opacity:0"></label></div>`;
   if (window.OFP_LOCAL) storeLine();

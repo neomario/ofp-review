@@ -1,9 +1,9 @@
-/* Oceanic (NAT-HLA) MT / distance check — OM Part B 3.17.2.1 Table-21. Same rules as Oceanic.swift. */
+/* Oceanic (NAT-HLA) MT / distance check — per the OM Part B oceanic procedures. Same rules as Oceanic.swift. */
 const rxCoord = /^(\d{4}[NSEW]|H\d{4}|[NS]\d{2,4}[EW]\d{3,5}|\d{2}[NS]\d{3}[EW]|\d{2}[NS]\d{2}[EW])$/;
 const rxPseudo = /^(S\/C|S\/D|T\/C|T\/D|TOC|TOD|EEP\d*|EXP\d*|ETP\d*|EP\d+|CRP|FIR$|\*?FIR\b)|[(/]/;
 const isCoord = r => rxCoord.test(r.raw);
 const isReal = r => !rxPseudo.test(r.raw) && !/\/-\d+NM/.test(r.L2.text);
-/* Oceanic boundary fixes, from the company B777 plotting charts (PC_B777_NORTH_ATL / WEST_OF_NAM / SOUTH_ATL).
+/* Oceanic boundary fixes, from the oceanic plotting charts (North Atlantic, West of North America, South Atlantic).
    NAT_EAST / NAT_WEST: "North Atlantic True Track/Distance Table" East / West Atlantic waypoints (oceanic entry
    and exit points on the Shanwick-Shannon and Gander-New York side). CHART_FIXES: other named fixes printed on
    the oceanic plotting charts (South Atlantic, west of North America), read by OCR. */
