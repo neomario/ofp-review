@@ -70,12 +70,25 @@
     if (!a) return;
     e.preventDefault();
     const id = a.getAttribute('href').match(/\/_blob\/([\w-]+)/)[1];
+    if (window.OFP_openFile) {                          // inside the iOS app: Quick Look with Share / Save / Print
+      const b = await getBlob(id);
+      if (!b) { alert('File not found.'); return; }
+      window.OFP_openFile(b, a.dataset.name); return;
+    }
     const w = window.open('', '_blank');               // opened synchronously so iOS does not block it
     const b = await getBlob(id);
     if (!b) { w?.close(); alert('File not found.'); return; }
     const url = URL.createObjectURL(b);
     if (w) w.location.href = url; else location.href = url;
     setTimeout(() => URL.revokeObjectURL(url), 10 * 60000);
+  }, true);
+
+  // a marked PDF over the storage limit lives only as a blob: URL for this session
+  document.addEventListener('click', async e => {
+    const a = e.target.closest?.('a[href^="blob:"]');
+    if (!a || !window.OFP_openFile) return;
+    e.preventDefault();
+    window.OFP_openFile(await (await fetch(a.href)).blob(), a.dataset.name);
   }, true);
 
   // ask the browser not to evict the library when space runs low

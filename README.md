@@ -22,6 +22,9 @@ The MEL, Jeppesen and (optional) Lido PDFs are stored only in this device's brow
 - When a revision comes out, replace that slot with **Değiştir**.
 - On iPhone / iPad, add the page to the Home Screen (Share → Add to Home Screen). Safari then keeps the library permanently and the app runs full screen.
 
+## iPhone / iPad app
+The `ios` folder holds an Xcode project that packages this web app as a native, fully offline iOS app for TestFlight / App Store. See `ios/README.md`.
+
 ## Files
 - `index.html`, `app.js`: interface, library and plan storage.
 - `local-shim.js`: on-device storage (IndexedDB).
