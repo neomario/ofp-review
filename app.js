@@ -19,7 +19,6 @@ const MEL_SLOTS = [
 ];
 const JEPP = [['general', 'General', 'ICAO FPL Item 10/18/19 codes'], ['africa', 'Africa'], ['eeasia', 'Eastern Europe / Asia'], ['europe', 'Europe'], ['mideast', 'Middle East'], ['namerica', 'North America'], ['pacific', 'Pacific'], ['samerica', 'South America']]
   .map(([k, n, d], i) => ({ k, cat: 'jepp', slot: k, n, d: d || '', no: '30-' + (i + 1) }));
-const LIDO = [{ k: 'lido', cat: 'lido', slot: 'gen', no: '40-1', n: 'Lido Route Manual · General Part', d: 'GEN incl. state rules (RAR), preflight, legends' }];
 const OTHER = { wx: 'WX limits', parta: 'OM Part A', partb: 'OM Part B', partc: 'OM Part C', sample: 'Sample plan', ofp: 'OFP', reg: 'Regulation', other: 'Other' };
 
 let db = null, assets = null;
@@ -273,7 +272,7 @@ function chips(r) {
 }
 function renderHome() {
   const jn = JEPP.filter(s => slotGroup('jepp', s.slot)).length;
-  $('libline').innerHTML = `<span class="pill ${slotGroup('mel777') ? 'ok' : 'no'}">777 MEL</span><span class="pill ${slotGroup('mel787') ? 'ok' : 'no'}">787 MEL</span><span class="pill ${jn === JEPP.length ? 'ok' : jn ? 'warn' : 'no'}">JEPPESEN ${jn}/${JEPP.length}</span>${slotGroup('lido', 'gen') ? '<span class="pill ok">LIDO</span>' : ''}`;
+  $('libline').innerHTML = `<span class="pill ${slotGroup('mel777') ? 'ok' : 'no'}">777 MEL</span><span class="pill ${slotGroup('mel787') ? 'ok' : 'no'}">787 MEL</span><span class="pill ${jn === JEPP.length ? 'ok' : jn ? 'warn' : 'no'}">JEPPESEN ${jn}/${JEPP.length}</span>${(() => { const k = groups().filter(g => g.cat === 'lido').length; return k ? `<span class="pill ok">LIDO ${k}</span>` : ''; })()}`;
   const ps = Object.values(plans).sort((a, b) => b.created - a.created);
   $('histCount').textContent = ps.length ? ps.length + (ps.length === 1 ? ' plan' : ' plans') : '';
   if (!loaded.plans) { $('hist').innerHTML = '<div class="card empty">Loading…</div>'; return; }
@@ -378,6 +377,16 @@ function slotCard(s, cat) {
     ${d?.warn ? `<span class="w">⚠︎ ${esc(d.warn)}</span>` : ''}
     <div class="acts"><label class="btn">${g ? 'Replace' : 'Upload PDF'}<input type="file" accept="application/pdf,.pdf" data-up="${esc(key)}"></label>${prep}${g ? `<button class="danger" data-rm="${esc(g.tid)}">Delete</button>` : ''}</div></div>`;
 }
+function lidoCard() {
+  const L = groups().filter(g => g.cat === 'lido').sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const row = g => { const t = texts[g.tid];
+    return `<tr><td><b>${esc(g.title || g.name)}</b><div class="sub" style="font-size:13px">${esc(g.name)} · ${day(g.at)}</div></td><td class="mono">${t ? (t.pages || g.pages || '?') + ' p' : '<span class="pill warn">NO TEXT</span>'}</td><td class="mono">${(g.size / 1048576).toFixed(1)} MB${g.parts.length > 1 ? ' · ' + g.parts.length + ' parts' : ''}</td>
+      <td style="white-space:nowrap">${g.parts.length === 1 ? `<a class="btn" href="/_blob/${esc(g.parts[0].asset)}" target="_blank" rel="noopener">Open</a> ` : ''}<button class="danger" data-rm="${esc(g.tid)}">Delete</button></td></tr>`; };
+  return `<div class="card sec"><div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap"><h2>Lido · Route Manual</h2><span class="pill ${L.length ? 'ok' : 'plain'}">${L.length ? L.length + ' PDF' + (L.length > 1 ? 's' : '') : 'OPTIONAL'}</span></div>
+    <p class="sub">Only if you use Lido. Add as many PDFs as you have (General Part, state rules, preflight…); each is kept as its own document. Uploading a file with the same name replaces the old one. Stored and searchable now — the review engine does not read Lido state rules yet.</p>
+    ${L.length ? `<div class="scroll" style="margin-top:10px"><table class="stack"><thead><tr><th>Document</th><th>Pages</th><th>Size</th><th></th></tr></thead><tbody>${L.map(row).join('')}</tbody></table></div>` : ''}
+    <label class="btn" style="margin-top:12px;position:relative">${L.length ? 'Add more PDFs' : 'Add Lido PDFs'}<input type="file" accept="application/pdf,.pdf" multiple data-up="lido:" style="position:absolute;width:1px;height:1px;opacity:0"></label></div>`;
+}
 function renderLibrary() {
   const v = $('v-library');
   const others = groups().filter(g => !MEL_SLOTS.some(s => s.cat === g.cat) && g.cat !== 'jepp' && g.cat !== 'lido').sort((a, b) => b.at - a.at);
@@ -393,7 +402,7 @@ function renderLibrary() {
     <input type="file" accept="application/pdf,.pdf" multiple id="bulkIn"></label>
   <div class="card sec"><h2>MEL / DDG / MMEL / CDL</h2><p class="sub">773ER / 77W / 777F → 777 · 789 → 787. MEL, DDG (MMEL section 2) and CDL pages are separated automatically.</p><div class="lgrid" style="margin-top:12px">${MEL_SLOTS.map(s => slotCard(s, s.cat)).join('')}</div></div>
   <div class="card sec"><h2>Jeppesen · State Rules &amp; Emergency</h2><p class="sub">ICAO differences and emergency sections for overflown FIRs. General is the source of the ICAO FPL codes.</p><div class="lgrid" style="margin-top:12px">${JEPP.map(s => slotCard(s, 'jepp')).join('')}</div></div>
-  <div class="card sec"><h2>Lido · Route Manual</h2><p class="sub">For operators that use Lido instead of Jeppesen. Lido keeps its text in one General Part (state rules under RAR) rather than regional volumes, so there is one slot; if it comes as several PDFs, pick them together and they are merged. Stored and searchable now — the review engine does not read Lido state rules yet.</p><div class="lgrid" style="margin-top:12px">${LIDO.map(s => slotCard(s, 'lido')).join('')}</div></div>
+  ${lidoCard()}
   <div class="card sec"><h2>Limits</h2><p class="sub">Wind table and planning minima from OM Part A. Change them here when OM Part A is revised.</p>
     <div class="scroll" style="margin-top:10px"><table><thead><tr><th>RWYCC</th><th>Crosswind (kt)</th><th>Tailwind (kt)</th></tr></thead><tbody>
       ${[6, 5, 4, 3, 2, 1].map(k => `<tr><td class="mono">${k}</td>${k <= 1 ? '<td>OPS NOT PERMITTED</td><td>-</td>' : `<td><input type="number" min="0" max="50" data-w="${k}:0" value="${S.wind[k][0]}"></td><td><input type="number" min="0" max="20" data-w="${k}:1" value="${S.wind[k][1]}"></td>`}</tr>`).join('')}
@@ -418,6 +427,7 @@ async function storeLine() {
 $('v-library').addEventListener('change', async e => {
   const i = e.target;
   if (i.id === 'bulkIn' && i.files.length) { const fs = [...i.files]; i.value = ''; await bulkImport(fs); return; }
+  if (i.dataset.up === 'lido:' && i.files.length) { const fs = [...i.files]; i.value = ''; await importDocs(fs.map(f => ({ cat: 'lido', slot: '', files: [f] }))); return; }
   if (i.dataset.up && i.files[0]) {
     const f = i.files[0]; i.value = '';
     let [cat, slot] = i.dataset.up.split(':');
@@ -454,7 +464,7 @@ $('v-library').addEventListener('click', async e => {
 /* which slot a file belongs to (file name) */
 function detect(name) {
   const n = name.toLowerCase().replace(/[_-]/g, ' ');
-  if (/\blido\b/.test(n)) return { cat: 'lido', slot: 'gen' };
+  if (/\blido\b/.test(n)) return { cat: 'lido', slot: '' };
   if (/mel|ddg|cdl/.test(n)) { if (/787|789/.test(n)) return { cat: 'mel787' }; if (/777|77w|77f/.test(n)) return { cat: 'mel777' }; }
   if (/eastern|east.*asia/.test(n)) return { cat: 'jepp', slot: 'eeasia' };
   if (/middle|mideast/.test(n)) return { cat: 'jepp', slot: 'mideast' };
@@ -471,7 +481,7 @@ function detect(name) {
 }
 async function bulkImport(files) {
   const by = {}, skipped = [];
-  for (const f of files) { const d = detect(f.name); if (!d) { skipped.push(f.name); continue; } const k = d.cat + ':' + (d.slot || ''); (by[k] ??= { cat: d.cat, slot: d.slot || '', files: [] }).files.push(f); }
+  for (const f of files) { const d = detect(f.name); if (!d) { skipped.push(f.name); continue; } const k = d.cat + ':' + (d.slot || '') + (d.cat === 'lido' ? ':' + f.name : ''); (by[k] ??= { cat: d.cat, slot: d.slot || '', files: [] }).files.push(f); }
   for (const j of Object.values(by)) j.files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   await importDocs(Object.values(by), skipped);
 }
@@ -498,7 +508,7 @@ async function importDocs(jobs, skipped = []) {
       await indexText(bytes, tid, meta, `(${n + 1}/${jobs.length}) ${name}`);
       // replace the previous revision of this slot
       if (['mel777', 'mel787', 'jepp', 'lido'].includes(job.cat)) {
-        for (const g of groups().filter(g => g.cat === job.cat && (job.cat !== 'jepp' || g.slot === job.slot) && g.tid !== tid)) await removeGroup(g.tid);
+        for (const g of groups().filter(g => g.cat === job.cat && (job.cat !== 'jepp' || g.slot === job.slot) && (job.cat !== 'lido' || g.name === name) && g.tid !== tid)) await removeGroup(g.tid);
         const g = groups().find(x => x.tid === tid);
         if (job.cat === 'lido') { done.push(name); continue; }
         if (g) { const d = await ensureDerived(g, job.cat === 'jepp' ? 'jepp' : 'mel', name); done.push(`${name}${d.rev ? ' · ' + d.rev : ''}${d.warn ? ' ⚠︎ ' + d.warn : ''}`); }
