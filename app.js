@@ -566,6 +566,36 @@ async function removeGroup(tid) {
   docs = docs.filter(d => tidOf(d) !== tid); delete texts[tid]; delete derived[tid]; libCache = null;
 }
 
+/* ---------------- disclaimer ---------------- */
+// shown once (must be accepted) and from the footer link on every page
+const DISC_KEY = 'ofpDisclaimer1';
+const DISC = `<p><b>OFP Review is a personal briefing aid, not an approved or certified tool.</b> It is not produced, endorsed or approved by any airline, operator, aviation authority, aircraft manufacturer, or by Jeppesen, Lido or any other chart provider. All names are used only to identify the documents you load yourself.</p>
+<ul>
+<li>It does not replace the official operational flight plan, dispatch release, NOTAMs, weather, MEL / DDG, charts, the Operations Manual or company procedures. Always check against the original documents.</li>
+<li>Results — highlights, limits, fuel checks, FIR rules, metric levels, rest times — come from automatic reading of PDFs and may be incomplete or wrong, for example after a format or revision change.</li>
+<li>Responsibility for flight preparation and every operational decision stays with the commander and the flight crew.</li>
+<li>Documents and plans stay on this device; the app sends nothing anywhere. You are responsible for the right to use the documents you load.</li>
+<li>Provided “as is”, without any warranty. Use is at your own risk.</li></ul>`;
+function showDisclaimer(must) {
+  if (document.getElementById('discOv')) return;
+  const d = document.createElement('div');
+  d.id = 'discOv'; d.className = 'ov'; d.style.zIndex = 50;
+  d.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="discT" style="width:min(620px,100%);max-height:88vh;overflow:auto;padding:22px 24px;display:grid;gap:10px">
+    <h2 id="discT" style="color:var(--mag)">Disclaimer</h2><div style="font-size:15px;line-height:1.5">${DISC}</div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">${must ? '<button class="pri" data-x="ok">I understand and agree</button>' : '<button class="pri" data-x="close">Close</button>'}</div></div>`;
+  d.querySelector('ul').style.cssText = 'padding-left:20px;margin:8px 0 0;display:grid;gap:6px';
+  d.onclick = e => { const x = e.target.dataset?.x; if (x === 'ok') ls.set(DISC_KEY, String(Date.now())); if (x) d.remove(); };
+  document.body.append(d);
+}
+(() => {
+  const f = document.createElement('footer');
+  f.style.cssText = 'max-width:1180px;margin:0 auto;padding:0 max(4vw,14px) max(28px,env(safe-area-inset-bottom));font-size:13px;color:var(--mute);text-align:center';
+  f.innerHTML = 'Briefing aid only — not an approved tool. Always verify against official documents. <a href="#" id="discLink" style="color:var(--blue);font-weight:600">Disclaimer</a>';
+  document.body.insertBefore(f, document.getElementById('ov'));
+  f.querySelector('#discLink').onclick = e => { e.preventDefault(); showDisclaimer(false); };
+  if (!ls.get(DISC_KEY)) showDisclaimer(true);
+})();
+
 /* ---------------- start ---------------- */
 route();
 window.__ofpUp = true;   // index.html watchdog: the app started
