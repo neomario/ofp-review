@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -72,9 +72,9 @@ h1{font-size:30px;line-height:1.1;margin:0;text-wrap:balance}h2{font-size:21px;l
 <header class="top">
   <a class="brand" href="#home">
     <img src="logo.svg" alt="" width="40" height="40" style="border-radius:10px">
-    <span><b>OFP Review</b><small>Uçuş planı inceleme · native uygulamayla aynı motor</small></span>
+    <span><b>OFP Review</b><small>Flight plan review · same engine as the native app</small></span>
   </a>
-  <nav class="tabs" aria-label="Bölümler"><a href="#home" data-tab="home">Planlar</a><a href="#library" data-tab="library">Kütüphane</a><a href="#tools" data-tab="tools">Araçlar</a></nav>
+  <nav class="tabs" aria-label="Sections"><a href="#home" data-tab="home">Plans</a><a href="#library" data-tab="library">Library</a><a href="#tools" data-tab="tools">Tools</a></nav>
 </header>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="rose" viewBox="-100 -100 200 200">
@@ -91,15 +91,15 @@ h1{font-size:30px;line-height:1.1;margin:0;text-wrap:balance}h2{font-size:21px;l
   <section id="v-home" class="home">
     <label class="card add" id="add">
       <svg class="rose" viewBox="-100 -100 200 200" aria-hidden="true"><use href="#rose"/></svg>
-      <h1>Uçuş planı ekle</h1>
-      <p>OFP PDF'ini seç ya da buraya bırak. Kütüphanedeki MEL / DDG ve Jeppesen dokümanları otomatik kullanılır.</p>
-      <span class="btn pri">PDF seç</span>
+      <h1>Add flight plan</h1>
+      <p>Choose the OFP PDF or drop it here. The MEL / DDG and Jeppesen documents in the library are used automatically.</p>
+      <span class="btn pri">Choose PDF</span>
       <div class="chips" id="libline" style="justify-content:center"></div>
       <input type="file" accept="application/pdf,.pdf" id="ofpIn">
     </label>
     <div>
-      <div style="display:flex;justify-content:space-between;align-items:baseline;margin:2px 4px 10px"><h2>Geçmiş planlar</h2><span class="sub" id="histCount"></span></div>
-      <div class="list" id="hist"><div class="card empty">Yükleniyor…</div></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin:2px 4px 10px"><h2>Past plans</h2><span class="sub" id="histCount"></span></div>
+      <div class="list" id="hist"><div class="card empty">Loading…</div></div>
     </div>
   </section>
   <section id="v-plan" class="hidden"></section>
@@ -143,7 +143,7 @@ td{padding:8px;border-bottom:1px solid var(--soft);vertical-align:top}
 .bar{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .25s}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:30;padding:12px 18px;border-radius:12px;background:var(--navy);color:#fff;font-size:15px;max-width:min(620px,92vw);white-space:pre-line;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 </style>
-<div class="ov hidden" id="ov"><div class="card prog"><svg class="rose" viewBox="-100 -100 200 200" aria-hidden="true"><use href="#rose"/></svg><b id="pt">Hazırlanıyor…</b><div class="bar"><i id="pb"></i></div><span class="sub" id="ps"></span></div></div>
+<div class="ov hidden" id="ov"><div class="card prog"><svg class="rose" viewBox="-100 -100 200 200" aria-hidden="true"><use href="#rose"/></svg><b id="pt">Preparing…</b><div class="bar"><i id="pb"></i></div><span class="sub" id="ps"></span></div></div>
 <div class="toast hidden" id="toast" role="status"></div>
 
 <script>
@@ -156,10 +156,10 @@ td{padding:8px;border-bottom:1px solid var(--soft);vertical-align:top}
     const d = document.createElement('div');
     d.className = 'card';
     d.style.cssText = 'position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:40;width:min(560px,92vw);padding:16px 18px;background:var(--card);border:2px solid var(--mag);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)';
-    d.innerHTML = '<b style="color:var(--mag)">Uygulama düzgün açılamadı</b><p class="sub" style="margin:6px 0 10px">Güncelleme yarım kalmış olabilir. Kütüphanen ve planların bu cihazda duruyor; onarım yalnızca uygulama dosyalarını yeniden indirir.</p><button class="pri" id="ofpFix">Onar ve yeniden aç</button> <span class="sub" id="ofpFixMsg"></span>';
+    d.innerHTML = '<b style="color:var(--mag)">The app did not open properly</b><p class="sub" style="margin:6px 0 10px">An update may not have finished. Your library and plans are still on this device; the repair only downloads the app files again.</p><button class="pri" id="ofpFix">Repair and reopen</button> <span class="sub" id="ofpFixMsg"></span>';
     document.body.append(d);
     d.querySelector('#ofpFix').onclick = async () => {
-      if (!navigator.onLine) { d.querySelector('#ofpFixMsg').textContent = 'İnternet yok: bağlanınca tekrar dene.'; return; }
+      if (!navigator.onLine) { d.querySelector('#ofpFixMsg').textContent = 'No internet: try again once connected.'; return; }
       try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) { }
       try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (e) { }
       location.reload();

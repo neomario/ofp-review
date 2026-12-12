@@ -72,7 +72,7 @@
     const id = a.getAttribute('href').match(/\/_blob\/([\w-]+)/)[1];
     const w = window.open('', '_blank');               // opened synchronously so iOS does not block it
     const b = await getBlob(id);
-    if (!b) { w?.close(); alert('Dosya bulunamadı.'); return; }
+    if (!b) { w?.close(); alert('File not found.'); return; }
     const url = URL.createObjectURL(b);
     if (w) w.location.href = url; else location.href = url;
     setTimeout(() => URL.revokeObjectURL(url), 10 * 60000);
