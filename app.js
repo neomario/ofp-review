@@ -596,6 +596,31 @@ function showDisclaimer(must) {
   if (!ls.get(DISC_KEY)) showDisclaimer(true);
 })();
 
+/* ---------------- theme: System / Light / Dark ---------------- */
+const THEME_KEY = 'ofpTheme';
+const THEMES = { system: ['System', '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17A8.5 8.5 0 0 0 12 3.5Z" fill="currentColor"/>'],
+  light: ['Light', '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/>'],
+  dark: ['Dark', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>'] };
+function applyTheme(t) {
+  t = THEMES[t] ? t : 'system';
+  if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  const b = document.getElementById('themeBtn');
+  if (b) { b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${THEMES[t][1]}</svg><span>${THEMES[t][0]}</span>`; b.setAttribute('aria-label', 'Appearance: ' + THEMES[t][0] + '. Tap to change.'); }
+  return t;
+}
+(() => {
+  const top = document.querySelector('header.top');
+  if (top && !document.getElementById('themeBtn')) {
+    const st = document.createElement('style');
+    st.textContent = '#themeBtn{min-height:42px;padding:0 12px;border-radius:12px;border:0;background:#0a2240;color:#c7d6e8;font-size:14px;gap:6px}#themeBtn:hover{color:#fff}@media(max-width:600px){#themeBtn span{display:none}#themeBtn{padding:0 10px}}';
+    document.head.append(st);
+    const b = document.createElement('button'); b.id = 'themeBtn'; b.type = 'button';
+    top.append(b);
+    b.onclick = () => { const order = ['system', 'light', 'dark']; const cur = ls.get(THEME_KEY) || 'system'; const nx = order[(order.indexOf(cur) + 1) % 3]; ls.set(THEME_KEY, nx); applyTheme(nx); toast('Appearance: ' + THEMES[nx][0] + (nx === 'system' ? ' (follows the device)' : ''), 2000); };
+  }
+  applyTheme(ls.get(THEME_KEY));
+})();
+
 /* ---------------- start ---------------- */
 route();
 window.__ofpUp = true;   // index.html watchdog: the app started

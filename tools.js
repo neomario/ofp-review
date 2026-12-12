@@ -338,7 +338,7 @@ function addCss() {
 .tl-nav a .ic{flex:0 0 42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--bluebg);color:var(--blue)}
 .tl-nav a b{display:block;font-size:16px}.tl-nav a small{display:block;font-size:13px;color:var(--mute);line-height:1.25}
 .tl-nav a[aria-current=page]{background:var(--navy);border-color:var(--navy);color:#fff}.tl-nav a[aria-current=page] small{color:#a9bfd9}.tl-nav a[aria-current=page] .ic{background:rgba(255,255,255,.14);color:#fff}
-.tl-head{display:flex;gap:14px;align-items:center;margin:2px 2px 14px}.tl-head .ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--navy);color:#fff}.tl-head h2{font-size:24px}.tl-head p{margin:2px 0 0;color:var(--mute);font-size:15px}
+.tl-head{display:flex;gap:14px;align-items:center;margin:2px 2px 14px}.tl-head .ic{flex:0 0 48px;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--navy);color:#fff}.tl-head h2{font-size:24px}.tl-head p{margin:2px 0 0;color:var(--mute);font-size:15px}
 .tl-card{background:var(--card);border:1.5px solid var(--soft);border-radius:18px;padding:16px 18px}
 .tl-two{display:grid;gap:14px}@media(min-width:1100px){.tl-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
 .tl-step{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;margin:16px 0 8px}.tl-step:first-child{margin-top:0}.tl-step span{width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;display:grid;place-items:center}
