@@ -7,7 +7,7 @@ are copied into the app at build time and run fully offline inside the app. Noth
 1. Keep this `ios` folder inside the `ofp-review` repository; the build copies the web app from the folder above it.
 2. Open `ios/OFPReview.xcodeproj` in Xcode (15 or newer).
 3. Select the **OFPReview** target → **Signing & Capabilities** → choose your **Team**. Change the **Bundle Identifier**
-   (`com.emre.ofpreview`) if you want a different one; it must be unique on App Store Connect.
+   (`com.neomario.ofpreview`) if you want a different one; it must be unique on App Store Connect.
 4. Pick your iPhone / iPad (or a simulator) and press **Run**.
 
 ## Updating the app
