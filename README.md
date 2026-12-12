@@ -16,7 +16,7 @@ Open: https://neomario.github.io/ofp-review/
 - Links each MEL item to its MEL / DDG / MMEL / CDL pages and each overflown state to its Jeppesen State Rules & Emergency pages. These pages are added at the end of the output PDF and get bookmarks.
 
 ## Library
-The MEL and Jeppesen PDFs are stored only in this device's browser. They are never uploaded anywhere and are not in this repository.
+The MEL, Jeppesen and (optional) Lido PDFs are stored only in this device's browser. They are never uploaded anywhere and are not in this repository.
 
 - Load them once per device on the **Kütüphane** tab with **Toplu içe aktar**.
 - When a revision comes out, replace that slot with **Değiştir**.

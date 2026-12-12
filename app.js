@@ -19,6 +19,7 @@ const MEL_SLOTS = [
 ];
 const JEPP = [['general', 'General', 'ICAO FPL Item 10/18/19 codes'], ['africa', 'Africa'], ['eeasia', 'Eastern Europe / Asia'], ['europe', 'Europe'], ['mideast', 'Middle East'], ['namerica', 'North America'], ['pacific', 'Pacific'], ['samerica', 'South America']]
   .map(([k, n, d], i) => ({ k, cat: 'jepp', slot: k, n, d: d || '', no: '30-' + (i + 1) }));
+const LIDO = [{ k: 'lido', cat: 'lido', slot: 'gen', no: '40-1', n: 'Lido Route Manual · General Part', d: 'GEN incl. state rules (RAR), preflight, legends' }];
 const OTHER = { wx: 'WX limits', parta: 'OM Part A', partb: 'OM Part B', partc: 'OM Part C', sample: 'Sample plan', ofp: 'OFP', reg: 'Regulation', other: 'Other' };
 
 let db = null, assets = null;
@@ -272,7 +273,7 @@ function chips(r) {
 }
 function renderHome() {
   const jn = JEPP.filter(s => slotGroup('jepp', s.slot)).length;
-  $('libline').innerHTML = `<span class="pill ${slotGroup('mel777') ? 'ok' : 'no'}">777 MEL</span><span class="pill ${slotGroup('mel787') ? 'ok' : 'no'}">787 MEL</span><span class="pill ${jn === JEPP.length ? 'ok' : jn ? 'warn' : 'no'}">JEPPESEN ${jn}/${JEPP.length}</span>`;
+  $('libline').innerHTML = `<span class="pill ${slotGroup('mel777') ? 'ok' : 'no'}">777 MEL</span><span class="pill ${slotGroup('mel787') ? 'ok' : 'no'}">787 MEL</span><span class="pill ${jn === JEPP.length ? 'ok' : jn ? 'warn' : 'no'}">JEPPESEN ${jn}/${JEPP.length}</span>${slotGroup('lido', 'gen') ? '<span class="pill ok">LIDO</span>' : ''}`;
   const ps = Object.values(plans).sort((a, b) => b.created - a.created);
   $('histCount').textContent = ps.length ? ps.length + (ps.length === 1 ? ' plan' : ' plans') : '';
   if (!loaded.plans) { $('hist').innerHTML = '<div class="card empty">Loading…</div>'; return; }
@@ -368,29 +369,31 @@ function slotCard(s, cat) {
   const g = slotGroup(cat, s.slot), d = g ? derived[g.tid] : null, t = g ? texts[g.tid] : null;
   const st = !g ? '<span class="pill no">MISSING</span>' : !t ? '<span class="pill warn">NO TEXT</span>' : `<span class="pill ok">${g.pages || '?'} PAGES${d?.states ? ' · ' + d.states + ' STATES' : ''}${d?.fpl?.length ? ' · FPL' : ''}</span>`;
   const key = cat + ':' + (s.slot || '');
+  const prep = g && cat !== 'lido' ? `<button data-prep="${esc(g.tid)}" data-kind="${cat === 'jepp' ? 'jepp' : 'mel'}">Rebuild index</button>` : '';
   return `<div class="card slot"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span class="k">${s.no}</span>${st}</div>
     <b>${esc(s.n)}</b>
     <span class="f">${g ? esc(g.name) + ' · ' + day(g.at) + (g.parts.length > 1 ? ` · ${g.parts.length} parts` : '') : esc(s.d || 'Not loaded yet')}</span>
-    ${d?.rev ? `<span class="rev">${esc(d.rev)}</span>` : g && t && !d ? '<span class="sub" style="font-size:13px">Index is built at the first review</span>' : ''}
+    ${d?.rev ? `<span class="rev">${esc(d.rev)}</span>` : g && t && !d && cat !== 'lido' ? '<span class="sub" style="font-size:13px">Index is built at the first review</span>' : ''}
     ${d?.counts ? `<span class="sub" style="font-size:13px">MEL ${d.counts.MEL || 0} · DDG ${d.counts.DDG || 0} · CDL ${d.counts.CDL || 0} pages</span>` : ''}
     ${d?.warn ? `<span class="w">⚠︎ ${esc(d.warn)}</span>` : ''}
-    <div class="acts"><label class="btn">${g ? 'Replace' : 'Upload PDF'}<input type="file" accept="application/pdf,.pdf" data-up="${esc(key)}"></label>${g ? `<button data-prep="${esc(g.tid)}" data-kind="${cat === 'jepp' ? 'jepp' : 'mel'}">Rebuild index</button><button class="danger" data-rm="${esc(g.tid)}">Delete</button>` : ''}</div></div>`;
+    <div class="acts"><label class="btn">${g ? 'Replace' : 'Upload PDF'}<input type="file" accept="application/pdf,.pdf" data-up="${esc(key)}"></label>${prep}${g ? `<button class="danger" data-rm="${esc(g.tid)}">Delete</button>` : ''}</div></div>`;
 }
 function renderLibrary() {
   const v = $('v-library');
-  const others = groups().filter(g => !MEL_SLOTS.some(s => s.cat === g.cat) && g.cat !== 'jepp').sort((a, b) => b.at - a.at);
+  const others = groups().filter(g => !MEL_SLOTS.some(s => s.cat === g.cat) && g.cat !== 'jepp' && g.cat !== 'lido').sort((a, b) => b.at - a.at);
   const S = settings;
   v.innerHTML = `
   <h1>Library</h1>
   <p class="sub">${window.OFP_LOCAL ? 'Documents are stored in this device\'s browser and work offline; load them once per device.' : 'Documents you uploaded before are here; no need to upload them again.'} When a revision comes out, load it with "Replace" on its card — the old parts and indexes are deleted and later reviews use the new revision.</p>
   ${window.OFP_LOCAL ? `<p class="sub mono" id="libStore" style="font-size:13px"></p>` : ''}
   ${window.OFP_LOCAL && loaded.docs && !docs.length ? `<div class="card" style="border-color:var(--mag);margin-top:12px"><b style="color:var(--mag)">The library on this device is empty</b>
-    <p class="sub" style="margin:6px 0 0">Documents live in this app's own storage; app updates never touch them. Likely reasons it looks empty: the Home Screen icon was removed and added again (iOS then deletes the app's data), the app was opened in Safari instead of from the Home Screen icon (the two have separate storage), or iOS cleared data when the device ran low on space. To restore, pick all MEL and Jeppesen PDFs at once with "Bulk import" below.</p></div>` : ''}
+    <p class="sub" style="margin:6px 0 0">Documents live in this app's own storage; app updates never touch them. Likely reasons it looks empty: the Home Screen icon was removed and added again (iOS then deletes the app's data), the app was opened in Safari instead of from the Home Screen icon (the two have separate storage), or iOS cleared data when the device ran low on space. To restore, pick all MEL, Jeppesen and Lido PDFs at once with "Bulk import" below.</p></div>` : ''}
   <label class="bulk" style="margin-top:14px"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
-    <span><b style="font-size:18px">Bulk import</b><br><span style="font-size:14px;opacity:.9">Pick all MEL and Jeppesen PDFs at once; each is recognised from its file name and put in its slot.</span></span>
+    <span><b style="font-size:18px">Bulk import</b><br><span style="font-size:14px;opacity:.9">Pick all MEL, Jeppesen and Lido PDFs at once; each is recognised from its file name and put in its slot.</span></span>
     <input type="file" accept="application/pdf,.pdf" multiple id="bulkIn"></label>
   <div class="card sec"><h2>MEL / DDG / MMEL / CDL</h2><p class="sub">773ER / 77W / 777F → 777 · 789 → 787. MEL, DDG (MMEL section 2) and CDL pages are separated automatically.</p><div class="lgrid" style="margin-top:12px">${MEL_SLOTS.map(s => slotCard(s, s.cat)).join('')}</div></div>
   <div class="card sec"><h2>Jeppesen · State Rules &amp; Emergency</h2><p class="sub">ICAO differences and emergency sections for overflown FIRs. General is the source of the ICAO FPL codes.</p><div class="lgrid" style="margin-top:12px">${JEPP.map(s => slotCard(s, 'jepp')).join('')}</div></div>
+  <div class="card sec"><h2>Lido · Route Manual</h2><p class="sub">For operators that use Lido instead of Jeppesen. Lido keeps its text in one General Part (state rules under RAR) rather than regional volumes, so there is one slot; if it comes as several PDFs, pick them together and they are merged. Stored and searchable now — the review engine does not read Lido state rules yet.</p><div class="lgrid" style="margin-top:12px">${LIDO.map(s => slotCard(s, 'lido')).join('')}</div></div>
   <div class="card sec"><h2>Limits</h2><p class="sub">Wind table and planning minima from OM Part A. Change them here when OM Part A is revised.</p>
     <div class="scroll" style="margin-top:10px"><table><thead><tr><th>RWYCC</th><th>Crosswind (kt)</th><th>Tailwind (kt)</th></tr></thead><tbody>
       ${[6, 5, 4, 3, 2, 1].map(k => `<tr><td class="mono">${k}</td>${k <= 1 ? '<td>OPS NOT PERMITTED</td><td>-</td>' : `<td><input type="number" min="0" max="50" data-w="${k}:0" value="${S.wind[k][0]}"></td><td><input type="number" min="0" max="20" data-w="${k}:1" value="${S.wind[k][1]}"></td>`}</tr>`).join('')}
@@ -418,7 +421,7 @@ $('v-library').addEventListener('change', async e => {
   if (i.dataset.up && i.files[0]) {
     const f = i.files[0]; i.value = '';
     let [cat, slot] = i.dataset.up.split(':');
-    if (cat === 'other') { const d = detect(f.name); cat = d && !['mel777', 'mel787', 'jepp'].includes(d.cat) ? d.cat : 'other'; slot = ''; }
+    if (cat === 'other') { const d = detect(f.name); cat = d && !['mel777', 'mel787', 'jepp', 'lido'].includes(d.cat) ? d.cat : 'other'; slot = ''; }
     await importDocs([{ cat, slot: slot || '', files: [f] }]);
   }
 });
@@ -451,6 +454,7 @@ $('v-library').addEventListener('click', async e => {
 /* which slot a file belongs to (file name) */
 function detect(name) {
   const n = name.toLowerCase().replace(/[_-]/g, ' ');
+  if (/\blido\b/.test(n)) return { cat: 'lido', slot: 'gen' };
   if (/mel|ddg|cdl/.test(n)) { if (/787|789/.test(n)) return { cat: 'mel787' }; if (/777|77w|77f/.test(n)) return { cat: 'mel777' }; }
   if (/eastern|east.*asia/.test(n)) return { cat: 'jepp', slot: 'eeasia' };
   if (/middle|mideast/.test(n)) return { cat: 'jepp', slot: 'mideast' };
@@ -493,9 +497,10 @@ async function importDocs(jobs, skipped = []) {
       const tid = await storePdf(bytes, meta, `(${n + 1}/${jobs.length}) ${name}`);
       await indexText(bytes, tid, meta, `(${n + 1}/${jobs.length}) ${name}`);
       // replace the previous revision of this slot
-      if (['mel777', 'mel787', 'jepp'].includes(job.cat)) {
+      if (['mel777', 'mel787', 'jepp', 'lido'].includes(job.cat)) {
         for (const g of groups().filter(g => g.cat === job.cat && (job.cat !== 'jepp' || g.slot === job.slot) && g.tid !== tid)) await removeGroup(g.tid);
         const g = groups().find(x => x.tid === tid);
+        if (job.cat === 'lido') { done.push(name); continue; }
         if (g) { const d = await ensureDerived(g, job.cat === 'jepp' ? 'jepp' : 'mel', name); done.push(`${name}${d.rev ? ' · ' + d.rev : ''}${d.warn ? ' ⚠︎ ' + d.warn : ''}`); }
       } else done.push(name);
     } catch (e) { console.error(e); failed.push(`${label}: ${e.message || e}`); }
