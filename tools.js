@@ -36,7 +36,7 @@ const TOOLS = [
   ['fuel', 'Fuel check', 'Refuel figure vs. gauge'],
   ['conv', 'Unit converter', 'Fuel, mass, length, speed…'],
   ['rvsm', 'China metric RVSM', 'Metres on the world FL table'],
-  ['rest', 'In-flight rest', 'Crew rest periods'],
+  ['rest', 'In-flight rest', 'Rest times and wake-ups'],
 ];
 
 /* ---------------- fuel check ---------------- */
@@ -250,67 +250,75 @@ function rvsmCalc(st) {
 }
 
 /* ---------------- in-flight rest planner ---------------- */
-const CREW = { 3: ['CPT', 'FO', 'CRP'], 4: ['CPT', 'FO', 'CRC', 'CRF'] };
-const ORDER = { '3-3': 'CRP, FO, CPT', '3-2': 'FO, CPT', '4-2': 'CRC+CRF, CPT+FO', '4-4': 'CRF, CRC, FO, CPT' };
-const REST_DEF = { after: 30, before: 60, pilots: 3, periods: 3, hand: 10, round: 5, order: ORDER['3-3'], depOff: 0, destOff: 0, to: '13:25', ld: '00:29', flt: '', plan: '' };
-function restFromPlan(p) {
-  const c = p.report.core, eta = new Date(c.eta), to = new Date(+eta - (c.tripMin || 0) * 60e3);
-  return { to: pad2(to.getUTCHours()) + ':' + pad2(to.getUTCMinutes()), ld: pad2(eta.getUTCHours()) + ':' + pad2(eta.getUTCMinutes()), flt: `${c.flt} ${c.depI || c.dep}-${c.destI || c.dest} ${c.date || ''}`.trim(),
-    depOff: c.depOff ?? null, destOff: c.destOff ?? null, plan: p.id };
-}
-function restHTML(R, plans) {
-  const opts = plans.map(p => `<option value="${esc(p.id)}"${p.id === R.plan ? ' selected' : ''}>${esc(p.report.core.flt)} ${esc(p.report.core.depI || p.report.core.dep)}–${esc(p.report.core.destI || p.report.core.dest)} · ${esc(p.report.core.date || '')}</option>`).join('');
-  const inp = (id, lab, v) => `<label class="tl-lab">${lab}<input id="${id}" type="text" inputmode="numeric" value="${esc(v)}"></label>`;
-  return `<div class="tl-card tl-form">
-      <div class="tl-row"><label class="tl-lab" style="flex:2">Fill from plan<select id="rp"><option value="">— enter manually —</option>${opts}</select></label></div>
-      <div class="tl-step"><span>1</span>Times</div>
-      <div class="tl-row">${inp('rto', 'Take-off UTC', R.to)}${inp('rld', 'Landing UTC', R.ld)}${inp('rdo', 'Departure local offset', offTxt(R.depOff || 0))}${inp('rao', 'Arrival local offset', offTxt(R.destOff || 0))}</div>
-      <div class="tl-step"><span>2</span>Rest window</div>
-      <div class="tl-row">${inp('raf', 'After T/O (min)', R.after)}${inp('rbe', 'Before landing (min)', R.before)}${inp('rha', 'Handover (min)', R.hand)}${inp('rro', 'Round down to (min)', R.round)}</div>
-      <div class="tl-step"><span>3</span>Crew</div>
-      <div class="tl-row"><label class="tl-lab">Pilots<select id="rpi">${[3, 4].map(n => `<option${n === +R.pilots ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label class="tl-lab">Rest periods<select id="rpe">${[2, 3, 4, 6].map(n => `<option${n === +R.periods ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label class="tl-lab" style="flex:3">Who rests, in order (comma; together with +)<input id="ror" type="text" value="${esc(R.order)}"></label></div>
+// Rest time from start to end, split into N back-to-back rests: equal split, or each rest rounded to the nearest
+// 5 min (the last rest takes what is left so it still ends at the end time). Wake-up call = rest end − N min.
+const REST_DEF = { start: '22:25', end: '08:25', n: 3, wake: 10, mode: 'eq' };
+const tmIn = s => { const m = String(s).trim().match(/^(\d{1,2})[:.]?(\d{2})$/); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : NaN; };
+let restTimer = null;
+function restHTML(R) {
+  const seg = (name, cur, opts) => `<div class="tl-seg2" role="radiogroup">${opts.map(([v, t, s]) => `<button type="button" role="radio" aria-checked="${String(v) === String(cur)}" data-${name}="${v}"${String(v) === String(cur) ? ' class="on"' : ''}><b>${t}</b>${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>`;
+  const field = (id, lab, v, unit, ic) => `<label class="rs-f"><span class="rs-ic">${ic}</span><span class="rs-l">${lab}</span><span class="tl-big"><input id="${id}" type="text" inputmode="numeric" value="${esc(v)}" aria-label="${lab}"><em>${unit}</em></span></label>`;
+  const clock = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  const bell = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>';
+  return `<div class="tl-two">
+    <div class="tl-card">
+      <div class="rs-l" style="margin-bottom:8px">Number of rests</div>
+      ${seg('n', R.n, [[2, '2'], [3, '3'], [4, '4'], [6, '6']])}
+      <div class="rs-fields">
+        ${field('rst', 'Start', R.start, 'UTC', clock)}
+        ${field('ren', 'End', R.end, 'UTC', clock)}
+        ${field('rwk', 'Wake-up call', R.wake, 'min before', bell)}
+      </div>
+      <div class="rs-l" style="margin:14px 0 8px">Rest length</div>
+      ${seg('mode', R.mode, [['eq', 'Equal rest', 'exact split'], ['r5', 'Nearest 5 min', 'rounded times']])}
     </div>
-    <div id="rout"></div>`;
+    <div id="rout"></div>
+  </div>`;
 }
 function restCalc(R) {
-  const tm = s => { const m = String(s).trim().match(/^(\d{1,2})[:.]?(\d{2})$/); return m ? +m[1] * 60 + +m[2] : NaN; };
-  const off = s => { s = String(s).trim(); const m = s.match(/^([+-])?(\d{1,2})(?::(\d{2}))?$/); if (!m) return NaN; const v = m[3] != null || +m[2] <= 14 ? +m[2] * 60 + +(m[3] || 0) : +m[2]; return m[1] === '-' ? -v : v; };
-  const to = tm(R.to); let ld = tm(R.ld);
+  clearInterval(restTimer);
   const out = $('rout');
-  if (!isFinite(to) || !isFinite(ld)) { out.innerHTML = '<div class="alert warn">Enter take-off and landing time as hh:mm.</div>'; return; }
-  if (ld <= to) ld += 1440;
-  const n = +R.periods, h = +R.hand || 0, rd = Math.max(1, +R.round || 1), dO = off(R.depOffTxt ?? offTxt(R.depOff || 0)), aO = off(R.destOffTxt ?? offTxt(R.destOff || 0));
-  const ws = to + (+R.after || 0), we = ld - (+R.before || 0), avail = we - ws;
-  const per = Math.floor((avail - (n - 1) * h) / n / rd) * rd, spare = avail - (n - 1) * h - n * per;
-  if (per <= 0) { out.innerHTML = `<div class="alert warn">Rest window too short (${dur(avail)}).</div>`; return; }
-  const roster = CREW[R.pilots] || CREW[3];
-  const names = String(R.order).split(',').map(s => s.trim()).filter(Boolean);
+  const s = tmIn(R.start); let e = tmIn(R.end);
+  if (!isFinite(s) || !isFinite(e)) { out.innerHTML = '<div class="tl-card"><div class="fc-badge wait">ENTER START AND END</div><p class="sub" style="margin-top:12px">Times in UTC as hh:mm, e.g. 22:25.</p></div>'; return; }
+  if (e <= s) e += 1440;
+  const n = +R.n || 3, wk = Math.max(0, Math.round(big(R.wake) || 0)), total = e - s;
+  if (total < n * 15) { out.innerHTML = `<div class="tl-card"><div class="alert warn">Too short: ${dur(total)} for ${n} rests.</div></div>`; return; }
   const rows = [];
-  for (let k = 0; k < n; k++) {
-    const a = ws + k * (per + h), b = a + per, who = names.length ? names[k % names.length] : `#${k + 1}`;
-    const resting = who.split('+').map(s => s.trim().toUpperCase());
-    rows.push({ k: k + 1, who, ctl: roster.filter(x => !resting.includes(x)).join(' + '), a, b });
-  }
-  const span = ld - to, X = m => ((m - to) / span * 100).toFixed(2);
+  if (R.mode === 'r5') {
+    const per = Math.round(total / n / 5) * 5;
+    for (let k = 0; k < n; k++) rows.push({ a: s + k * per, b: k === n - 1 ? e : s + (k + 1) * per });
+  } else for (let k = 0; k < n; k++) rows.push({ a: s + Math.round(k * total / n), b: s + Math.round((k + 1) * total / n) });
+  rows.forEach(r => { r.w = r.b - Math.min(wk, r.b - r.a); });
   const pal = ['#0b5cad', '#b0177e', '#1d7a3e', '#a35c00', '#5b3fb5', '#00838f'];
-  const ppl = [...new Set(rows.map(r => r.who))];
-  const seg = (a, b, cls, lab, col) => `<div class="tl-sg ${cls}" style="left:${X(a)}%;width:${(X(b) - X(a)).toFixed(2)}%;${col ? 'background:' + col : ''}" title="${esc(lab)} ${hm(a)}–${hm(b)}Z">${esc(lab)}</div>`;
-  let bar = seg(to, ws, 'grey', 'T/O + ' + (+R.after || 0)) + seg(we, ld, 'grey', (+R.before || 0) + ' + LDG');
-  for (const r of rows) bar += seg(r.a, r.b, '', r.who, pal[ppl.indexOf(r.who) % pal.length]);
-  let ticks = ''; for (let t = Math.ceil(to / 60) * 60; t < ld; t += span > 600 ? 120 : 60) ticks += `<span style="left:${X(t)}%">${hm(t).slice(0, 2)}</span>`;
-  const lt = (m, o) => isFinite(o) ? hm(m + o) : '–';
-  const txt = [`IN-FLIGHT REST ${R.flt || ''}`.trim(), `T/O ${hm(to)}Z  LDG ${hm(ld)}Z  FLT ${dur(span)}`, `REST WINDOW ${hm(ws)}-${hm(we)}Z (${dur(avail)}), ${n} x ${dur(per)}${h ? ', handover ' + h + ' min' : ''}`,
-    ...rows.map(r => `${r.k}. ${r.who.padEnd(10)} ${hm(r.a)}-${hm(r.b)}Z  (${dur(r.b - r.a)})  at controls: ${r.ctl || '-'}`)].join('\n');
-  out.innerHTML = `<div class="tl-card tl-sum"><div><small>Flight</small><b class="mono">${dur(span)}</b></div><div><small>Rest window</small><b class="mono">${hm(ws)}–${hm(we)}Z</b><span class="sub">${dur(avail)}</span></div>
-      <div><small>Each period</small><b class="mono">${dur(per)}</b><span class="sub">${n} periods${h ? ` · ${h} min handover` : ''}</span></div>${spare > 0 ? `<div><small>Spare</small><b class="mono">${spare} min</b><span class="sub">added before landing</span></div>` : ''}</div>
-    <div class="tl-card tl-bar"><div class="tl-track">${bar}</div><div class="tl-ticks">${ticks}</div></div>
-    <div class="tl-card scroll" style="padding:4px 8px"><table><thead><tr><th>#</th><th>Resting</th><th>Start UTC</th><th>End UTC</th><th>Length</th><th>At controls</th><th>Dep LT</th><th>Arr LT</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td><b>${r.k}</b></td><td><span class="tl-dot" style="background:${pal[ppl.indexOf(r.who) % pal.length]}"></span><b>${esc(r.who)}</b></td><td class="mono"><b>${hm(r.a)}</b></td><td class="mono"><b>${hm(r.b)}</b></td><td class="mono">${dur(r.b - r.a)}</td><td>${esc(r.ctl || '–')}</td><td class="mono">${lt(r.a, dO)}–${lt(r.b, dO)}</td><td class="mono">${lt(r.a, aO)}–${lt(r.b, aO)}</td></tr>`).join('')}
-    </tbody></table></div>
-    <div class="tl-row" style="margin-top:10px"><button type="button" id="rcopy">${icon('copy', 18)}Copy text</button><span class="tl-hint" style="align-self:center;margin:0">Equal split; periods rounded down to ${rd} min. OM Part A FTL rules and the commander's decision apply.</span></div>`;
+  const X = m => ((m - s) / total * 100).toFixed(2);
+  const bar = rows.map((r, i) => `<div class="tl-sg" style="left:${X(r.a)}%;width:${(X(r.b) - X(r.a)).toFixed(2)}%;background:${pal[i % pal.length]}">${i + 1}</div><div class="rs-wk" style="left:${X(r.w)}%" title="Wake-up ${hm(r.w)}Z"></div>`).join('');
+  const txt = [`IN-FLIGHT REST ${hm(s)}-${hm(e)}Z (${dur(total)}) ${n} RESTS, ${R.mode === 'r5' ? 'NEAREST 5 MIN' : 'EQUAL'}, WAKE-UP ${wk} MIN BEFORE`,
+    ...rows.map((r, i) => `${i + 1}. ${hm(r.a)}-${hm(r.b)}Z  WAKE-UP ${hm(r.w)}Z  REST ${dur(r.b - r.a)}`)].join('\n');
+  out.innerHTML = `<div class="tl-card">
+      <div id="rnow"></div>
+      <div class="tl-track" style="margin-top:4px">${bar}<div class="rs-now" id="rnowbar"></div></div>
+      <div class="fc-scale mono" style="margin-top:4px"><span>${hm(s)}Z</span><span>${dur(total)} total</span><span>${hm(e)}Z</span></div>
+      <div class="rs-head"><span></span><span>Start</span><span>End</span><span>Wake-up</span><span>Rest</span></div>
+      <div class="rs-list">${rows.map((r, i) => `<div class="rs-item" data-i="${i}"><span class="rs-n" style="background:${pal[i % pal.length]}">${i + 1}</span>
+        <b class="mono">${hm(r.a)}</b><b class="mono">${hm(r.b)}</b><b class="mono rs-w">${hm(r.w)}</b><b class="mono rs-d">${dur(r.b - r.a)}</b></div>`).join('')}</div>
+      <div class="tl-row" style="margin-top:12px"><button type="button" id="rcopy">${icon('copy', 18)}Copy text</button></div>
+    </div>`;
   $('rcopy').onclick = () => copy($('rcopy'), txt);
+  // live: which rest is on now (UTC clock) and the time to its wake-up call
+  const tick = () => {
+    const box = $('rnow'); if (!box) { clearInterval(restTimer); return; }
+    const d = new Date(); let t = d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60;
+    if (t < s && t + 1440 <= e) t += 1440;
+    const i = rows.findIndex(r => t >= r.a && t < r.b);
+    document.querySelectorAll('.rs-item').forEach(x => x.classList.toggle('on', +x.dataset.i === i));
+    const nb = $('rnowbar'); nb.style.display = t >= s && t <= e ? 'block' : 'none'; nb.style.left = X(t) + '%';
+    const mm = v => { v = Math.max(0, Math.ceil(v)); return `${Math.floor(v / 60)}:${pad2(v % 60)}`; };
+    if (i < 0) { box.innerHTML = t < s ? `<div class="rs-live"><small>Now ${hm(t)}Z</small><b class="mono">${mm(s - t)}</b><span>until rest 1 starts</span></div>` : `<div class="rs-live"><small>Now ${hm(t)}Z</small><b class="mono">—</b><span>outside the rest time</span></div>`; return; }
+    const r = rows[i], toW = r.w - t;
+    box.innerHTML = `<div class="rs-live on"><small>Now ${hm(t)}Z · rest ${i + 1} of ${n}</small><b class="mono">${toW > 0 ? mm(toW) : 'WAKE UP'}</b><span>${toW > 0 ? `to wake-up call ${hm(r.w)}Z` : `rest ends ${hm(r.b)}Z`}</span>
+      <div class="rs-prog"><i style="width:${((t - r.a) / (r.b - r.a) * 100).toFixed(1)}%"></i></div></div>`;
+  };
+  tick(); restTimer = setInterval(tick, 15000);
 }
 
 /* ---------------- styles ---------------- */
@@ -392,7 +400,22 @@ function addCss() {
 .tl-form{margin-bottom:12px}.tl-sum{display:flex;flex-wrap:wrap;gap:10px 30px;margin-bottom:12px}.tl-sum>div{display:flex;flex-direction:column}.tl-sum small{font-size:12px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}.tl-sum b{font-size:24px}
 .tl-bar{margin-bottom:12px}.tl-track{position:relative;height:46px;background:var(--soft);border-radius:10px;overflow:hidden}.tl-sg{position:absolute;top:0;bottom:0;color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;border-right:2px solid var(--card)}.tl-sg.grey{background:var(--mute);opacity:.55}
 .tl-ticks{position:relative;height:18px;margin-top:4px;font:600 12px ui-monospace,Menlo,monospace;color:var(--mute)}.tl-ticks span{position:absolute;transform:translateX(-50%)}
-.tl-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}`;
+.rs-fields{display:grid;gap:10px;margin-top:14px}
+.rs-f{display:grid;grid-template-columns:30px 120px minmax(0,1fr);align-items:center;gap:10px}.rs-f .tl-big{margin:0;min-height:54px}.rs-f .tl-big input{font-size:22px}
+.rs-ic{color:var(--blue);display:grid;place-items:center}.rs-l{font-weight:700;font-size:15px}
+@media(max-width:600px){.rs-f{grid-template-columns:24px 92px minmax(0,1fr)}.rs-f .tl-big em{font-size:12px;padding:0 6px}}
+.rs-live{display:grid;gap:2px;padding:14px 16px;border-radius:14px;background:var(--paper);margin-bottom:12px}.rs-live small{font-size:12px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.rs-live b{font-size:40px;line-height:1.05}.rs-live.on b{color:var(--mag)}.rs-live span{color:var(--mute);font-size:15px}
+.rs-prog{height:8px;border-radius:4px;background:var(--soft);overflow:hidden;margin-top:8px}.rs-prog i{display:block;height:100%;background:var(--mag)}
+.rs-wk{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:repeating-linear-gradient(var(--card) 0 4px,transparent 4px 7px)}
+.rs-now{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1.5px;background:var(--ink);border-radius:2px;display:none}
+.rs-head,.rs-item{display:grid;grid-template-columns:40px repeat(4,minmax(0,1fr));gap:8px;align-items:center;text-align:center}
+.rs-head{margin-top:16px;padding:0 12px 6px;font-size:12px;font-weight:800;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.rs-list{display:grid;gap:8px}
+.rs-item{background:var(--paper);border:1.5px solid transparent;border-radius:14px;padding:12px}.rs-item b{font-size:19px}.rs-item.on{border-color:var(--mag)}
+.rs-w{color:var(--ok)}.rs-d{color:var(--mag)}
+.rs-n{width:32px;height:32px;border-radius:50%;color:#fff;font-weight:800;display:grid;place-items:center}
+@media(max-width:600px){.rs-item b{font-size:16px}.rs-head,.rs-item{grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding-inline:8px}.rs-n{width:26px;height:26px;font-size:13px}}`;
   document.head.appendChild(s);
 }
 
@@ -424,16 +447,12 @@ function renderBody() {
     body.querySelectorAll('[data-band]').forEach(b => b.onclick = () => { conv.cnBand = b.dataset.band; store.set({ conv }); renderBody(); });
     rvsmCalc(conv);
   } else {
-    let R = { ...REST_DEF, ...(st.rest || {}) };
-    if (!st.rest && plans[0]) R = { ...R, ...restFromPlan(plans[0]) };
-    body.innerHTML = restHTML(R, plans);
-    const read = () => {
-      R = { ...R, to: $('rto').value, ld: $('rld').value, depOffTxt: $('rdo').value, destOffTxt: $('rao').value, after: $('raf').value, before: $('rbe').value, hand: $('rha').value, round: $('rro').value, pilots: +$('rpi').value, periods: +$('rpe').value, order: $('ror').value };
-      st.rest = R; store.set({ rest: R }); restCalc(R);
-    };
-    body.querySelectorAll('.tl-form input').forEach(x => x.oninput = read);
-    $('rpi').onchange = $('rpe').onchange = () => { const key = $('rpi').value + '-' + $('rpe').value; if (ORDER[key]) $('ror').value = ORDER[key]; read(); };
-    $('rp').onchange = () => { const p = plans.find(x => x.id === $('rp').value); if (p) { const f = restFromPlan(p); st.rest = { ...R, ...f, depOff: f.depOff ?? 0, destOff: f.destOff ?? 0, depOffTxt: offTxt(f.depOff ?? 0), destOffTxt: offTxt(f.destOff ?? 0) }; store.set({ rest: st.rest }); renderBody(); } };
+    const R = { ...REST_DEF, ...(st.rest3 || {}) }; st.rest3 = R;
+    body.innerHTML = restHTML(R);
+    const read = () => { R.start = $('rst').value; R.end = $('ren').value; R.wake = $('rwk').value; store.set({ rest3: R }); restCalc(R); };
+    body.querySelectorAll('input').forEach(x => x.oninput = read);
+    body.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { R.n = +b.dataset.n; store.set({ rest3: R }); renderBody(); });
+    body.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { R.mode = b.dataset.mode; store.set({ rest3: R }); renderBody(); });
     restCalc(R);
   }
 }
@@ -443,11 +462,12 @@ export function renderTools(el, sub, plansObj) {
   const st = store.get();
   const plans = Object.values(plansObj || {}).filter(p => p.report?.core?.eta).sort((a, b) => b.created - a.created);
   const legacy = { china: 'rvsm' };
+  void plans;
   const tab = TOOLS.some(t => t[0] === (legacy[sub] || sub)) ? (legacy[sub] || sub) : 'fuel';
   const T = TOOLS.find(t => t[0] === tab);
   el.innerHTML = `<div class="tl-shell">
     <aside class="tl-side"><h1>Tools</h1><nav class="tl-nav" aria-label="Tools">${TOOLS.map(([k, t, d]) => `<a href="#tools-${k}"${k === tab ? ' aria-current="page"' : ''}><span class="ic">${icon(k)}</span><span><b>${t}</b><small>${d}</small></span></a>`).join('')}</nav></aside>
-    <div><div class="tl-head"><span class="ic">${icon(tab, 26)}</span><div><h2>${T[1]}</h2><p>${{ fuel: 'Expected fuel = remaining + uplift × density. Tolerance scales with fuel quantity from the full-tank figure.', conv: 'Type a value; every other unit updates at once.', rvsm: 'China metric cruising levels set against the ICAO world semicircle table.', rest: 'Split the cruise into equal rest periods for the augmented crew.' }[tab]}</p></div></div>
+    <div><div class="tl-head"><span class="ic">${icon(tab, 26)}</span><div><h2>${T[1]}</h2><p>${{ fuel: 'Expected fuel = remaining + uplift × density. Tolerance scales with fuel quantity from the full-tank figure.', conv: 'Type a value; every other unit updates at once.', rvsm: 'China metric cruising levels set against the ICAO world semicircle table.', rest: 'Split the rest time into equal rests and see each wake-up time.' }[tab]}</p></div></div>
     <div id="tlBody"></div></div></div>`;
   ctx = { body: el.querySelector('#tlBody'), tab, st, plans };
   renderBody();
