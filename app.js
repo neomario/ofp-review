@@ -1,5 +1,6 @@
 import { reviewOFP, indexJeppPage, DEFAULT_SETTINGS, melSection, readRevision } from './engine.js';
 import { renderTools } from './tools.js';
+import { renderSearch } from './search.js';
 
 {
 const pdfjsLib = window.pdfjsLib;
@@ -234,7 +235,9 @@ function sec(id) {
 }
 function ensureTabs() {
   const nav = document.querySelector('nav.tabs');
-  if (nav && !nav.querySelector('[data-tab="tools"]')) { const a = document.createElement('a'); a.href = '#tools'; a.dataset.tab = 'tools'; a.textContent = 'Tools'; nav.append(a); }
+  if (!nav) return;
+  if (!nav.querySelector('[data-tab="tools"]')) { const a = document.createElement('a'); a.href = '#tools'; a.dataset.tab = 'tools'; a.textContent = 'Tools'; nav.append(a); }
+  if (!nav.querySelector('[data-tab="search"]')) { const a = document.createElement('a'); a.href = '#search'; a.dataset.tab = 'search'; a.textContent = 'Search'; nav.insertBefore(a, nav.querySelector('[data-tab="tools"]')); }
 }
 function route() {
   ensureTabs();
@@ -243,6 +246,7 @@ function route() {
   $('v-home').classList.toggle('hidden', h !== 'home');
   $('v-library').classList.toggle('hidden', h !== 'library');
   sec('v-tools').classList.toggle('hidden', !h.startsWith('tools'));
+  sec('v-search').classList.toggle('hidden', h !== 'search');
   $('v-plan').classList.toggle('hidden', !plan);
   document.querySelectorAll('.tabs a').forEach(a => a.setAttribute('aria-current', (a.dataset.tab === h || (plan && a.dataset.tab === 'home') || (h.startsWith('tools') && a.dataset.tab === 'tools')) ? 'page' : 'false'));
   render();
@@ -253,6 +257,7 @@ function render() {
   if (h === 'home') renderHome();
   else if (h === 'library') renderLibrary();
   else if (h.startsWith('plan-')) renderPlan(h.slice(5));
+  else if (h === 'search') { const el = sec('v-search'); const k = Object.keys(texts).sort().join(); if (el.dataset.k !== k || !el.innerHTML) { el.dataset.k = k; renderSearch(el, searchCtx); } }
   else if (h.startsWith('tools')) { const el = sec('v-tools'); const np = String(Object.keys(plans).length); if (el.dataset.tab !== h || el.dataset.np !== np || !el.innerHTML) { el.dataset.tab = h; el.dataset.np = np; renderTools(el, h.split('-')[1], plans); } }
 }
 
@@ -612,7 +617,7 @@ function applyTheme(t) {
   const top = document.querySelector('header.top');
   if (top && !document.getElementById('themeBtn')) {
     const st = document.createElement('style');
-    st.textContent = '#themeBtn{min-height:42px;padding:0 12px;border-radius:12px;border:0;background:#0a2240;color:#c7d6e8;font-size:14px;gap:6px}#themeBtn:hover{color:#fff}@media(max-width:600px){#themeBtn span{display:none}#themeBtn{padding:0 10px}}';
+    st.textContent = '#themeBtn{min-height:42px;padding:0 12px;border-radius:12px;border:0;background:#0a2240;color:#c7d6e8;font-size:14px;gap:6px}#themeBtn:hover{color:#fff}@media(max-width:600px){#themeBtn span{display:none}#themeBtn{padding:0 10px;order:1;margin-left:auto}header.top{flex-wrap:wrap}header.top .tabs{order:2;width:100%;margin-left:0}header.top .tabs a{flex:1;justify-content:center;padding:0 4px;font-size:15px}}';
     document.head.append(st);
     const b = document.createElement('button'); b.id = 'themeBtn'; b.type = 'button';
     top.append(b);
@@ -620,6 +625,13 @@ function applyTheme(t) {
   }
   applyTheme(ls.get(THEME_KEY));
 })();
+
+/* ---------------- quick search (search.js) ---------------- */
+const searchCtx = {
+  groups: () => groups(), texts: () => texts, pageTexts: g => pageTexts(g),
+  docLabel: g => g.cat === 'mel777' ? 'B777 MEL / DDG' : g.cat === 'mel787' ? 'B787 MEL / DDG' : g.cat === 'jepp' ? 'Jeppesen · ' + (JEPP.find(s => s.slot === g.slot)?.n || g.slot) : g.cat === 'lido' ? 'Lido · ' + (g.title || g.name) : (OTHER[g.cat] || 'Document') + ' · ' + (g.title || g.name),
+  docScope: g => /^mel/.test(g.cat) ? 'mel' : g.cat === 'jepp' ? 'jepp' : g.cat === 'lido' ? 'lido' : /^part/.test(g.cat) ? 'om' : 'other',
+};
 
 /* ---------------- files shared to the iOS app ("Open in" / Share → OFP Review) ---------------- */
 // The native shell copies the shared file into the app and calls OFP_receiveFile(name, url) once the page has loaded.
