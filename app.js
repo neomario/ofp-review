@@ -617,7 +617,7 @@ function applyTheme(t) {
   const top = document.querySelector('header.top');
   if (top && !document.getElementById('themeBtn')) {
     const st = document.createElement('style');
-    st.textContent = '#themeBtn{min-height:42px;padding:0 12px;border-radius:12px;border:0;background:#0a2240;color:#c7d6e8;font-size:14px;gap:6px}#themeBtn:hover{color:#fff}@media(max-width:600px){#themeBtn span{display:none}#themeBtn{padding:0 10px;order:1;margin-left:auto}header.top{flex-wrap:wrap}header.top .tabs{order:2;width:100%;margin-left:0}header.top .tabs a{flex:1;justify-content:center;padding:0 4px;font-size:15px}}';
+    st.textContent = '#themeBtn{min-height:42px;padding:0 12px;border-radius:12px;border:0;background:#0a2240;color:#c7d6e8;font-size:14px;gap:6px}#themeBtn:hover{color:#fff}@media(max-width:1000px){#themeBtn span{display:none}#themeBtn{padding:0 10px}.brand small{display:none}}@media(max-width:600px){#themeBtn span{display:none}#themeBtn{padding:0 10px;order:1;margin-left:auto}header.top{flex-wrap:wrap}header.top .tabs{order:2;width:100%;margin-left:0}header.top .tabs a{flex:1;justify-content:center;padding:0 4px;font-size:15px}}';
     document.head.append(st);
     const b = document.createElement('button'); b.id = 'themeBtn'; b.type = 'button';
     top.append(b);

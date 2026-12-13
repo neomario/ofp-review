@@ -29,14 +29,17 @@ const IC = {
   conv: '<path d="M4 8h13l-4-4M20 16H7l4 4"/>',
   rvsm: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M12 3c-3.5 3-3.5 15 0 18M12 3c3.5 3 3.5 15 0 18"/>',
   rest: '<path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/><path d="M15 4h4l-4 5h4"/>',
+  hot: '<path d="M12 2v20M4.2 7l15.6 10M4.2 17l15.6-10M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5M3 10.5l3.6.8L5.3 14.6M21 13.5l-3.6-.8 1.3-3.3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
 };
 const icon = (k, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
+// [key, name, short name (phone), one-line description]
 const TOOLS = [
-  ['fuel', 'Fuel check', 'Refuel figure vs. gauge'],
-  ['conv', 'Unit converter', 'Fuel, mass, length, speed…'],
-  ['rvsm', 'China metric RVSM', 'Metres on the world FL table'],
-  ['rest', 'In-flight rest', 'Rest times and wake-ups'],
+  ['fuel', 'Fuel check', 'Fuel', 'Refuel vs. gauge'],
+  ['conv', 'Unit converter', 'Convert', 'Fuel, mass, speed…'],
+  ['rvsm', 'China metric', 'China', 'Metres on FL table'],
+  ['rest', 'In-flight rest', 'Rest', 'Rests and wake-ups'],
+  ['hot', 'De-icing HOT', 'De-ice', 'Holdover times'],
 ];
 
 /* ---------------- fuel check ---------------- */
@@ -49,21 +52,19 @@ const AC = {
 const FUEL_DEF = { ac: '777', rem: '', up: '', uu: 'L', dens: '0.800', ind: '' };
 
 function fuelHTML(F) {
-  const seg = (name, cur, opts) => `<div class="tl-seg2" role="radiogroup">${opts.map(([v, t, s]) => `<button type="button" role="radio" aria-checked="${v === cur}" data-${name}="${esc(v)}"${v === cur ? ' class="on"' : ''}><b>${esc(t)}</b>${s ? `<small>${esc(s)}</small>` : ''}</button>`).join('')}</div>`;
+  const A = AC[F.ac];
   return `<div class="tl-two">
-    <div class="tl-card">
-      <div class="tl-step"><span>1</span>Aircraft</div>
-      ${seg('ac', F.ac, Object.entries(AC).map(([k, a]) => [k, 'B' + k, a.d]))}
-      <p class="tl-hint mono">Full tanks ${kg(AC[F.ac].cap)} kg · tolerance ±${kg(AC[F.ac].tol)} kg</p>
-      <div class="tl-step"><span>2</span>Fuel remaining before refuel</div>
-      <label class="tl-big"><input id="frem" type="text" inputmode="decimal" placeholder="0" value="${esc(F.rem)}" aria-label="Fuel remaining in kg"><em>kg</em></label>
-      <div class="tl-step"><span>3</span>Uplift (fuel slip)</div>
-      <div class="tl-row"><label class="tl-big" style="flex:1"><input id="fup" type="text" inputmode="decimal" placeholder="0" value="${esc(F.up)}" aria-label="Uplift volume"><em>${F.uu === 'USG' ? 'USG' : 'L'}</em></label>
-        ${seg('uu', F.uu, [['L', 'Litres'], ['USG', 'US gal']])}</div>
-      <div class="tl-row"><label class="tl-lab" style="flex:0 1 160px">Density (kg/L)<input id="fden" type="text" inputmode="decimal" value="${esc(F.dens)}"></label>
-        <div class="tl-quick">${['0.780', '0.790', '0.800', '0.810', '0.820'].map(d => `<button type="button" class="tl-chip sm${d === F.dens ? ' on' : ''}" data-d="${d}">${d}</button>`).join('')}</div></div>
-      <div class="tl-step"><span>4</span>Fuel on board after refuel (gauge)</div>
-      <label class="tl-big"><input id="find" type="text" inputmode="decimal" placeholder="indicated FOB" value="${esc(F.ind)}" aria-label="Indicated fuel on board in kg"><em>kg</em></label>
+    <div class="tl-card fc-in">
+      <div class="tl-seg2 fc-ac" role="radiogroup" aria-label="Aircraft">${Object.entries(AC).map(([k, a]) => `<button type="button" role="radio" aria-checked="${k === F.ac}" data-ac="${k}"${k === F.ac ? ' class="on"' : ''}><b>B${k}</b><small>${a.d}</small></button>`).join('')}</div>
+      <p class="tl-hint mono fc-cap">Full tanks ${kg(A.cap)} kg · tolerance ±${kg(A.tol)} kg</p>
+      <div class="fx-g">
+        <label class="fx"><span>Remaining before refuel</span><span class="fx-in"><input id="frem" type="text" inputmode="decimal" placeholder="0" value="${esc(F.rem)}"><em>kg</em></span></label>
+        <div class="fx"><span>Uplift (fuel slip)</span><span class="fx-in"><input id="fup" type="text" inputmode="decimal" placeholder="0" value="${esc(F.up)}" aria-label="Uplift volume">
+          <span class="fx-u" role="radiogroup" aria-label="Uplift unit">${[['L', 'L'], ['USG', 'USG']].map(([v, t]) => `<button type="button" role="radio" aria-checked="${F.uu === v}" data-uu="${v}"${F.uu === v ? ' class="on"' : ''}>${t}</button>`).join('')}</span></span></div>
+        <label class="fx"><span>Density</span><span class="fx-in"><input id="fden" type="text" inputmode="decimal" value="${esc(F.dens)}"><em>kg/L</em></span></label>
+        <label class="fx"><span>Gauge FOB after refuel</span><span class="fx-in"><input id="find" type="text" inputmode="decimal" placeholder="0" value="${esc(F.ind)}"><em>kg</em></span></label>
+      </div>
+      <div class="fx-chips"><span>Density</span>${['0.780', '0.790', '0.800', '0.810', '0.820'].map(d => `<button type="button" class="tl-chip sm${d === F.dens ? ' on' : ''}" data-d="${d}">${d}</button>`).join('')}</div>
     </div>
     <div id="fout"></div>
   </div>`;
@@ -73,7 +74,7 @@ function fuelCalc(F) {
   const rem = big(F.rem), vol = big(F.up), d = num(F.dens), ind = big(F.ind);
   const litres = F.uu === 'USG' ? vol * USG : vol, upKg = litres * d, calc = rem + upKg;
   if (!isFinite(calc) || !(d > 0.6 && d < 0.9)) {
-    out.innerHTML = `<div class="tl-card tl-wait"><div class="fc-badge wait">ENTER FIGURES</div><p class="sub">Fuel remaining, uplift and density give the expected fuel on board. ${isFinite(d) && !(d > 0.6 && d < 0.9) ? '<b>Density looks wrong (Jet A-1 ≈ 0.775–0.840 kg/L).</b>' : ''}</p>
+    out.innerHTML = `<div class="tl-card tl-wait"><div class="fc-badge wait">ENTER FIGURES</div><p class="fc-sub">Fuel remaining, uplift and density give the expected fuel on board. ${isFinite(d) && !(d > 0.6 && d < 0.9) ? '<b>Density looks wrong (Jet A-1 ≈ 0.775–0.840 kg/L).</b>' : ''}</p>
       <div class="fc-formula mono">EXPECTED = REMAINING (kg) + UPLIFT (${F.uu === 'USG' ? 'USG × 3.785' : 'L'}) × DENSITY</div></div>`;
     return;
   }
@@ -87,8 +88,9 @@ function fuelCalc(F) {
   const txt = [`FUEL CHECK B${F.ac}`, `REM ${kg(rem)} KG + UPLIFT ${fmt(vol)} ${F.uu === 'USG' ? 'USG' : 'L'}${F.uu === 'USG' ? ` (${kg(litres)} L)` : ''} X ${d.toFixed(3)} = ${kg(upKg)} KG`,
     `EXPECTED ${kg(calc)} KG  TOL ±${kg(tol)} KG (${kg(lo)}-${kg(hi)})`, has ? `GAUGE ${kg(ind)} KG  DIFF ${sgn(diff)} KG  ${ok ? 'WITHIN LIMIT' : 'OUT OF LIMIT'}` : ''].filter(Boolean).join('\n');
   out.innerHTML = `<div class="tl-card fc-res ${!has ? '' : ok ? 'ok' : 'no'}">
-      ${status}
-      ${has ? `<div class="fc-diff mono">${sgn(diff)} <small>kg</small></div><p class="fc-sub">gauge ${ok ? 'agrees with' : 'differs from'} the expected figure ${ok ? '' : `by ${kg(Math.abs(diff) - tol)} kg more than allowed`}</p>` : ''}
+      <div class="fc-top">${status}${has ? `<div class="fc-diff mono">${sgn(diff)}<small> kg</small></div>` : ''}
+        <span class="fc-act"><button type="button" id="fcopy" class="ib" aria-label="Copy text" title="Copy text">${icon('copy', 18)}</button><button type="button" id="fclr" class="ib" aria-label="Clear" title="Clear">✕</button></span></div>
+      ${has ? `<p class="fc-sub">Gauge ${ok ? 'agrees with the expected figure' : `is ${kg(Math.abs(diff) - tol)} kg outside the tolerance`}</p>` : ''}
       <div class="fc-gauge" aria-hidden="true"><div class="fc-band" style="left:${P(-tol)}%;width:${(P(tol) - P(-tol)).toFixed(2)}%"></div><div class="fc-zero"></div>${has ? `<div class="fc-mark" style="left:${Math.min(99, Math.max(1, P(diff)))}%"></div>` : ''}</div>
       <div class="fc-scale mono"><span>${sgn(-span)}</span><span>0</span><span>${sgn(span)}</span></div>
       <div class="fc-grid">
@@ -98,14 +100,13 @@ function fuelCalc(F) {
         <div><small>Acceptable gauge</small><b class="mono">${kg(lo)} – ${kg(hi)}</b><span>kg</span></div>
       </div>
       ${warns.map(w => `<div class="alert warn">${esc(w)}</div>`).join('')}
-      <div class="tl-row" style="margin-top:6px"><button type="button" id="fcopy">${icon('copy', 18)}Copy text</button><button type="button" id="fclr">Clear</button></div>
     </div>`;
-  $('fcopy').onclick = () => copy($('fcopy'), txt);
+  $('fcopy').onclick = () => copy($('fcopy'), txt, true);
   $('fclr').onclick = () => { Object.assign(F, { rem: '', up: '', ind: '' }); store.set({ fuel: F }); renderBody(); };
 }
-async function copy(btn, txt) {
+async function copy(btn, txt, short) {
   const t = btn.innerHTML;
-  try { await navigator.clipboard.writeText(txt); btn.textContent = 'Copied'; } catch (e) { btn.textContent = 'Could not copy'; }
+  try { await navigator.clipboard.writeText(txt); btn.textContent = short ? '✓' : 'Copied'; } catch (e) { btn.textContent = short ? '!' : 'Could not copy'; }
   setTimeout(() => { btn.innerHTML = t; }, 1600);
 }
 
@@ -117,7 +118,7 @@ const LIN = {
   speed: { base: 'm/s', u: { kt: 1852 / 3600, 'km/h': 1 / 3.6, 'm/s': 1, mph: 0.44704, 'ft/min': 0.00508 } },
   pressure: { base: 'Pa', u: { hPa: 100, inHg: 3386.389, mmHg: 133.322387, kPa: 1000, psi: 6894.757 } },
 };
-const CATS = [['fuel', 'Fuel kg ↔ L'], ['mass', 'Mass'], ['length', 'Length'], ['volume', 'Volume'], ['speed', 'Speed'], ['pressure', 'Pressure'], ['temp', 'Temperature'], ['time', 'Time'], ['mach', 'Mach / TAS']];
+const CATS = [['fuel', 'Fuel kg↔L'], ['mass', 'Mass'], ['length', 'Length'], ['volume', 'Volume'], ['speed', 'Speed'], ['pressure', 'Pressure'], ['temp', 'Temp'], ['time', 'Time'], ['mach', 'Mach/TAS']];
 const FUEL_U = { kg: { m: 1 }, lb: { m: 0.45359237 }, t: { m: 1000 }, L: { v: 1 }, USG: { v: USG }, IG: { v: 4.54609 } };
 
 function convHTML(st) {
@@ -130,9 +131,8 @@ function convHTML(st) {
     body = `<div class="tl-big tl-unit"><input id="cv" type="text" inputmode="decimal" value="${esc(st['v_' + cat] ?? '1')}" aria-label="Value">${unitSel(Object.keys(C.u), st['u_' + cat] || Object.keys(C.u)[0])}</div>`;
   } else if (cat === 'fuel') {
     body = `<div class="tl-big tl-unit"><input id="cv" type="text" inputmode="decimal" value="${esc(st.v_fuel ?? '10000')}" aria-label="Quantity">${unitSel(Object.keys(FUEL_U), st.u_fuel || 'kg')}</div>
-      <div class="tl-row"><label class="tl-lab" style="flex:0 1 160px">Density (kg/L)<input id="cd" type="text" inputmode="decimal" value="${esc(st.dens ?? '0.800')}"></label>
-      <div class="tl-quick">${['0.775', '0.785', '0.800', '0.810', '0.820'].map(d => `<button type="button" class="tl-chip sm" data-d="${d}">${d}</button>`).join('')}</div></div>
-      <p class="tl-hint">Jet A-1 density is about 0.775–0.840 kg/L depending on temperature. Use the value on the fuel slip.</p>`;
+      <div class="cv-d"><label class="fx"><span>Density</span><span class="fx-in"><input id="cd" type="text" inputmode="decimal" value="${esc(st.dens ?? '0.800')}"><em>kg/L</em></span></label>
+      <div class="fx-chips">${['0.780', '0.790', '0.800', '0.810', '0.820'].map(d => `<button type="button" class="tl-chip sm" data-d="${d}">${d}</button>`).join('')}</div></div>`;
   } else if (cat === 'temp') {
     body = `<div class="tl-big tl-unit"><input id="cv" type="text" inputmode="decimal" value="${esc(st.v_temp ?? '-56.5')}" aria-label="Temperature">${unitSel(['°C', '°F', 'K'], st.u_temp || '°C')}</div>`;
   } else if (cat === 'time') {
@@ -142,7 +142,7 @@ function convHTML(st) {
       <label class="tl-lab">FL (for ISA deviation, optional)<input id="cf" type="text" inputmode="numeric" value="${esc(st.fl ?? '360')}"></label></div>
       <div class="tl-big tl-unit"><input id="cv" type="text" inputmode="decimal" value="${esc(st.v_mach ?? '0.84')}" aria-label="Value">${unitSel(['Mach', 'TAS kt'], st.u_mach || 'Mach')}</div>`;
   }
-  return `<div class="tl-card"><div class="tl-chips">${chips}</div>${body}</div><div class="tl-out" id="co"></div>`;
+  return `<div class="tl-card cv-card"><div class="tl-chips cv-cats">${chips}</div>${body}</div><div class="tl-out" id="co"></div>`;
 }
 function convCalc(st) {
   const cat = st.cat || 'fuel', out = [];
@@ -218,22 +218,21 @@ function rvsmHTML(st) {
   const sel = CN_ALL.filter(x => band === 'all' || (band === 'rvsm' ? x.m >= 8400 && x.m <= 13100 : x.m >= 6900));
   const side = (x, on) => on ? `<td class="cn-m mono"><b>${x.m.toLocaleString('en-US')}</b><span class="cn-u"> m</span></td><td class="cn-f mono"><b>${flTxt(x.f)}</b><small>${x.f === x.icao ? '= ICAO' : ((x.f - x.icao) > 0 ? '+' : '−') + Math.abs(x.f - x.icao) * 100 + ' ft'}</small></td>` : '<td class="cn-m"></td><td class="cn-f"></td>';
   const rows = sel.map(x => `<tr data-k="${x.m}" class="${x.r ? 'rv' : ''} ${x.e ? 'e' : 'w'}">${side(x, !x.e)}<td class="cn-icao mono"><span>${flTxt(x.icao)}</span></td>${side(x, x.e)}</tr>`).join('');
-  return `<div class="tl-two cn-top">
-      <div class="tl-card cn-key">${globeSVG()}
-        <div><p style="margin:0 0 6px"><b>Read across:</b> the centre column is the ICAO (world) cruising level; the China metric level and the FL actually flown sit on the side of its semicircle.</p>
-        <ul class="cn-leg"><li><span class="cn-sw e"></span>East 000°–179° · odd levels</li><li><span class="cn-sw w"></span>West 180°–359° · even levels</li><li><span class="cn-sw r"></span>RVSM band 8 900–12 500 m</li></ul></div></div>
-      <div class="tl-card"><label class="tl-lab">Quick find: metres, FL or feet<input id="cnq" type="text" inputmode="numeric" value="${esc(st.cnq ?? '10100')}"></label><div id="cnr" class="tl-out" style="margin:12px 0 0"></div></div>
+  const legend = `<ul class="cn-leg"><li><span class="cn-sw e"></span>East 000°–179° · odd</li><li><span class="cn-sw w"></span>West 180°–359° · even</li><li><span class="cn-sw r"></span>RVSM 8 900–12 500 m</li></ul>`;
+  return `<div class="cn-top">
+      <div class="tl-card cn-key">${globeSVG()}<div><p class="cn-read"><b>Read across:</b> the centre column is the ICAO (world) level; the China metric level and the FL flown sit on the side of its semicircle.</p>${legend}</div></div>
+      <div class="tl-card cn-q"><label class="fx"><span>Find: m, FL or ft</span><span class="fx-in"><input id="cnq" type="text" inputmode="numeric" value="${esc(st.cnq ?? '10100')}"></span></label><div id="cnr" class="cn-r"></div>
+        <details class="cn-notes"><summary>Notes &amp; source</summary><ul class="tl-notes">
+        <li>ATC assigns the level in <b>metres</b>; fly the FL in <b>feet</b> shown (in the RVSM band use the feet altimeter).</li>
+        <li>Inside RVSM (8 900–12 500 m) China levels are the ICAO levels plus 100 ft, so the semicircle rule matches the world table one to one. Below 8 900 m the 600 m steps drift from ICAO by up to a few hundred feet — the difference is shown under each FL.</li>
+        <li>Because of rounding the avionics metre display never matches the cleared metres exactly; the difference never exceeds 30 m.</li>
+        <li>The same metric FLAS applies in Mongolia (Ulaanbaatar FIR). North Korea (Pyongyang FIR) uses RVSM in feet.</li>
+        <li>Source: Jeppesen (China ATC data and rules, Russia / China FL transition). Use Jeppesen for border transition tables.</li></ul></details></div>
     </div>
-    <div class="tl-seg2 cn-band" role="radiogroup">${[['rvsm', 'RVSM band'], ['high', 'From 6 900 m'], ['all', 'All levels']].map(([k, t]) => `<button type="button" role="radio" aria-checked="${k === band}" data-band="${k}"${k === band ? ' class="on"' : ''}><b>${t}</b></button>`).join('')}</div>
-    <div class="tl-card cn-wrap"><table class="cn-tbl"><thead>
-      <tr><th colspan="2" class="w">◀ WEST 180°–359°</th><th class="cn-icao">ICAO / WORLD</th><th colspan="2" class="e">EAST 000°–179° ▶</th></tr>
-      <tr><th>ATC metres</th><th>FL flown</th><th class="cn-icao">FL</th><th>ATC metres</th><th>FL flown</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="tl-card" style="margin-top:12px"><ul class="tl-notes">
-      <li>ATC assigns the level in <b>metres</b>; fly the FL in <b>feet</b> shown (in the RVSM band use the feet altimeter).</li>
-      <li>Inside RVSM (8 900–12 500 m) China levels are the ICAO levels plus 100 ft, so the semicircle rule matches the world table one to one. Below 8 900 m the 600 m steps drift from ICAO by up to a few hundred feet — the difference is shown under each FL.</li>
-      <li>Because of rounding the avionics metre display never matches the cleared metres exactly; the difference never exceeds 30 m.</li>
-      <li>The same metric FLAS applies in Mongolia (Ulaanbaatar FIR). North Korea (Pyongyang FIR) uses RVSM in feet.</li>
-      <li>Source: Jeppesen (China ATC data and rules, Russia / China FL transition). Use Jeppesen for border transition tables.</li></ul></div>`;
+    <div class="cn-bar"><div class="tl-seg2 cn-band" role="radiogroup">${[['rvsm', 'RVSM band'], ['high', 'From 6 900 m'], ['all', 'All']].map(([k, t]) => `<button type="button" role="radio" aria-checked="${k === band}" data-band="${k}"${k === band ? ' class="on"' : ''}><b>${t}</b></button>`).join('')}</div>${legend}</div>
+    <div class="tl-card cn-wrap" id="cnWrap"><table class="cn-tbl"><thead>
+      <tr><th colspan="2" class="w">◀ WEST<span class="cn-deg"> 180°–359°</span></th><th class="cn-icao">ICAO</th><th colspan="2" class="e">EAST<span class="cn-deg"> 000°–179°</span> ▶</th></tr>
+      <tr><th>ATC metres</th><th>FL flown</th><th class="cn-icao">FL</th><th>ATC metres</th><th>FL flown</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function rvsmCalc(st) {
   const q = ($('cnq').value || '').toUpperCase().replace(/[\s,]/g, '');
@@ -243,9 +242,10 @@ function rvsmCalc(st) {
     else if (CN_ALL.some(x => x.m === n)) hit = CN_ALL.find(x => x.m === n);
     else hit = CN_ALL.reduce((b, x) => Math.abs(x.f * 100 - n) < Math.abs(b.f * 100 - n) ? x : b);
   }
-  $('cnr').innerHTML = hit ? `<div class="tl-res"><b class="mono">${hit.m.toLocaleString('en-US')} m</b><span>ATC</span></div><div class="tl-res"><b class="mono">${flTxt(hit.f)}</b><span>flown (${(hit.f * 100).toLocaleString('en-US')} ft)</span></div>
-    <div class="tl-res ${hit.e ? 'cn-e' : 'cn-w'}"><b>${hit.e ? 'EAST' : 'WEST'}</b><span>${hit.e ? '000°–179°' : '180°–359°'} · ${hit.r ? 'RVSM' : 'non-RVSM'} · ICAO ${flTxt(hit.icao)}</span></div>` : '';
+  $('cnr').innerHTML = hit ? `<div class="${hit.e ? 'e' : 'w'}"><b class="mono">${hit.m.toLocaleString('en-US')} m</b><span>→</span><b class="mono cn-pill">${flTxt(hit.f)}</b><small>${(hit.f * 100).toLocaleString('en-US')} ft · ${hit.e ? 'EAST' : 'WEST'} · ${hit.r ? 'RVSM' : 'non-RVSM'} · ICAO ${flTxt(hit.icao)}</small></div>` : '<small>No match</small>';
   document.querySelectorAll('.cn-tbl tr[data-k]').forEach(r => r.classList.toggle('hit', !!hit && +r.dataset.k === hit.m));
+  const hr = document.querySelector('.cn-tbl tr.hit'), w = $('cnWrap');
+  if (hr && w && st._scroll !== false) w.scrollTop = hr.offsetTop - w.clientHeight / 2 + hr.offsetHeight / 2;
   st.cnq = $('cnq').value; store.set({ conv: st });
 }
 
@@ -257,19 +257,17 @@ const tmIn = s => { const m = String(s).trim().match(/^(\d{1,2})[:.]?(\d{2})$/);
 let restTimer = null;
 function restHTML(R) {
   const seg = (name, cur, opts) => `<div class="tl-seg2" role="radiogroup">${opts.map(([v, t, s]) => `<button type="button" role="radio" aria-checked="${String(v) === String(cur)}" data-${name}="${v}"${String(v) === String(cur) ? ' class="on"' : ''}><b>${t}</b>${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>`;
-  const field = (id, lab, v, unit, ic) => `<label class="rs-f"><span class="rs-ic">${ic}</span><span class="rs-l">${lab}</span><span class="tl-big"><input id="${id}" type="text" inputmode="numeric" value="${esc(v)}" aria-label="${lab}"><em>${unit}</em></span></label>`;
-  const clock = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-  const bell = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>';
+  const field = (id, lab, v, unit, ic) => `<label class="fx"><span><i class="rs-ic">${ic}</i>${lab}</span><span class="fx-in"><input id="${id}" type="text" inputmode="numeric" value="${esc(v)}"><em>${unit}</em></span></label>`;
+  const clock = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  const bell = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>';
   return `<div class="tl-two">
-    <div class="tl-card">
-      <div class="rs-l" style="margin-bottom:8px">Number of rests</div>
-      ${seg('n', R.n, [[2, '2'], [3, '3'], [4, '4'], [6, '6']])}
-      <div class="rs-fields">
+    <div class="tl-card rs-in">
+      <div class="fx-g">
         ${field('rst', 'Start', R.start, 'UTC', clock)}
         ${field('ren', 'End', R.end, 'UTC', clock)}
+        <div class="fx"><span>Number of rests</span>${seg('n', R.n, [[2, '2'], [3, '3'], [4, '4'], [6, '6']])}</div>
         ${field('rwk', 'Wake-up call', R.wake, 'min before', bell)}
       </div>
-      <div class="rs-l" style="margin:14px 0 8px">Rest length</div>
       ${seg('mode', R.mode, [['eq', 'Equal rest', 'exact split'], ['r5', 'Nearest 5 min', 'rounded times']])}
     </div>
     <div id="rout"></div>
@@ -294,16 +292,15 @@ function restCalc(R) {
   const bar = rows.map((r, i) => `<div class="tl-sg" style="left:${X(r.a)}%;width:${(X(r.b) - X(r.a)).toFixed(2)}%;background:${pal[i % pal.length]}">${i + 1}</div><div class="rs-wk" style="left:${X(r.w)}%" title="Wake-up ${hm(r.w)}Z"></div>`).join('');
   const txt = [`IN-FLIGHT REST ${hm(s)}-${hm(e)}Z (${dur(total)}) ${n} RESTS, ${R.mode === 'r5' ? 'NEAREST 5 MIN' : 'EQUAL'}, WAKE-UP ${wk} MIN BEFORE`,
     ...rows.map((r, i) => `${i + 1}. ${hm(r.a)}-${hm(r.b)}Z  WAKE-UP ${hm(r.w)}Z  REST ${dur(r.b - r.a)}`)].join('\n');
-  out.innerHTML = `<div class="tl-card">
-      <div id="rnow"></div>
-      <div class="tl-track" style="margin-top:4px">${bar}<div class="rs-now" id="rnowbar"></div></div>
+  out.innerHTML = `<div class="tl-card rs-out">
+      <div class="rs-top"><div id="rnow"></div><button type="button" id="rcopy" class="ib" aria-label="Copy text" title="Copy text">${icon('copy', 18)}</button></div>
+      <div class="tl-track">${bar}<div class="rs-now" id="rnowbar"></div></div>
       <div class="fc-scale mono" style="margin-top:4px"><span>${hm(s)}Z</span><span>${dur(total)} total</span><span>${hm(e)}Z</span></div>
       <div class="rs-head"><span></span><span>Start</span><span>End</span><span>Wake-up</span><span>Rest</span></div>
       <div class="rs-list">${rows.map((r, i) => `<div class="rs-item" data-i="${i}"><span class="rs-n" style="background:${pal[i % pal.length]}">${i + 1}</span>
         <b class="mono">${hm(r.a)}</b><b class="mono">${hm(r.b)}</b><b class="mono rs-w">${hm(r.w)}</b><b class="mono rs-d">${dur(r.b - r.a)}</b></div>`).join('')}</div>
-      <div class="tl-row" style="margin-top:12px"><button type="button" id="rcopy">${icon('copy', 18)}Copy text</button></div>
     </div>`;
-  $('rcopy').onclick = () => copy($('rcopy'), txt);
+  $('rcopy').onclick = () => copy($('rcopy'), txt, true);
   // live: which rest is on now (UTC clock) and the time to its wake-up call
   const tick = () => {
     const box = $('rnow'); if (!box) { clearInterval(restTimer); return; }
@@ -313,10 +310,9 @@ function restCalc(R) {
     document.querySelectorAll('.rs-item').forEach(x => x.classList.toggle('on', +x.dataset.i === i));
     const nb = $('rnowbar'); nb.style.display = t >= s && t <= e ? 'block' : 'none'; nb.style.left = X(t) + '%';
     const mm = v => { v = Math.max(0, Math.ceil(v)); return `${Math.floor(v / 60)}:${pad2(v % 60)}`; };
-    if (i < 0) { box.innerHTML = t < s ? `<div class="rs-live"><small>Now ${hm(t)}Z</small><b class="mono">${mm(s - t)}</b><span>until rest 1 starts</span></div>` : `<div class="rs-live"><small>Now ${hm(t)}Z</small><b class="mono">—</b><span>outside the rest time</span></div>`; return; }
+    if (i < 0) { box.innerHTML = t < s ? `<div class="rs-live"><b class="mono">${mm(s - t)}</b><span><small>Now ${hm(t)}Z</small>until rest 1 starts</span></div>` : `<div class="rs-live"><b class="mono">—</b><span><small>Now ${hm(t)}Z</small>outside the rest time</span></div>`; return; }
     const r = rows[i], toW = r.w - t;
-    box.innerHTML = `<div class="rs-live on"><small>Now ${hm(t)}Z · rest ${i + 1} of ${n}</small><b class="mono">${toW > 0 ? mm(toW) : 'WAKE UP'}</b><span>${toW > 0 ? `to wake-up call ${hm(r.w)}Z` : `rest ends ${hm(r.b)}Z`}</span>
-      <div class="rs-prog"><i style="width:${((t - r.a) / (r.b - r.a) * 100).toFixed(1)}%"></i></div></div>`;
+    box.innerHTML = `<div class="rs-live on"><b class="mono">${toW > 0 ? mm(toW) : 'WAKE UP'}</b><span><small>Now ${hm(t)}Z · rest ${i + 1} of ${n}</small>${toW > 0 ? `to wake-up call ${hm(r.w)}Z` : `rest ends ${hm(r.b)}Z`}</span></div>`;
   };
   tick(); restTimer = setInterval(tick, 15000);
 }
@@ -328,19 +324,21 @@ function addCss() {
   const s = document.createElement('style');
   s.textContent = `
 :root{--red:light-dark(#c62828,#ff6b6b);--redbg:light-dark(#fdecea,#3a1515);--cn-e:light-dark(#0b5cad,#74b3ff);--cn-e-bg:light-dark(#e3eefb,#132a44);--cn-w:light-dark(#a35c00,#ffb44d);--cn-w-bg:light-dark(#fff0db,#33240d)}
-.tl-shell{display:grid;gap:18px}
-@media(min-width:900px){.tl-shell{grid-template-columns:260px minmax(0,1fr);align-items:start}}
-.tl-side h1{margin:2px 4px 12px}
-.tl-nav{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:none}
-@media(min-width:900px){.tl-side{position:sticky;top:92px}.tl-nav{flex-direction:column;overflow:visible}}
-.tl-nav a{flex:0 0 auto;display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:16px;border:1.5px solid var(--soft);background:var(--card);color:var(--ink);text-decoration:none;min-width:210px;transition:border-color .15s}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+body:has(#v-tools:not(.hidden)) main{padding-top:12px;padding-bottom:8px}
+body:has(#v-tools:not(.hidden)) body>footer,body:has(#v-tools:not(.hidden))>footer{display:none}
+.tl-shell{display:flex;flex-direction:column;gap:12px}
+.tl-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tl-nav a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:14px;border:1.5px solid var(--soft);background:var(--card);color:var(--ink);text-decoration:none;min-width:0;transition:border-color .15s}
 .tl-nav a:hover{border-color:var(--blue)}
-.tl-nav a .ic{flex:0 0 42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--bluebg);color:var(--blue)}
-.tl-nav a b{display:block;font-size:16px}.tl-nav a small{display:block;font-size:13px;color:var(--mute);line-height:1.25}
+.tl-nav a .ic{flex:0 0 38px;height:38px;border-radius:11px;display:grid;place-items:center;background:var(--bluebg);color:var(--blue)}
+.tl-nav .tx{min-width:0}.tl-nav a b{display:block;font-size:15px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tl-nav a small{display:block;font-size:12px;color:var(--mute);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-nav .sh{display:none}
 .tl-nav a[aria-current=page]{background:var(--navy);border-color:var(--navy);color:#fff}.tl-nav a[aria-current=page] small{color:#a9bfd9}.tl-nav a[aria-current=page] .ic{background:rgba(255,255,255,.14);color:#fff}
-.tl-head{display:flex;gap:14px;align-items:center;margin:2px 2px 14px}.tl-head .ic{flex:0 0 48px;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--navy);color:#fff}.tl-head h2{font-size:24px}.tl-head p{margin:2px 0 0;color:var(--mute);font-size:15px}
-.tl-card{background:var(--card);border:1.5px solid var(--soft);border-radius:18px;padding:16px 18px}
-.tl-two{display:grid;gap:14px}@media(min-width:1100px){.tl-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
+@media(max-width:1000px){.tl-nav a small{display:none}}
+@media(max-width:700px){.tl-nav{gap:5px}.tl-nav a{flex-direction:column;gap:3px;padding:7px 2px 6px;text-align:center;border-radius:12px}.tl-nav a .ic{flex:0 0 30px;width:30px;height:30px;border-radius:9px}.tl-nav a .ic svg{width:19px;height:19px}.tl-nav a b{font-size:12px}.tl-nav .lg{display:none}.tl-nav .sh{display:inline}}
+.tl-card{background:var(--card);border:1.5px solid var(--soft);border-radius:18px;padding:14px 16px}
+.tl-two{display:grid;gap:12px}@media(min-width:900px){.tl-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
 .tl-step{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;margin:16px 0 8px}.tl-step:first-child{margin-top:0}.tl-step span{width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;display:grid;place-items:center}
 .tl-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
 .tl-big{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:14px;background:var(--paper);padding:0 6px 0 14px;min-height:60px;margin-bottom:10px}
@@ -382,7 +380,7 @@ function addCss() {
 .cn-band{margin:14px 0 10px;max-width:520px}
 .cn-leg{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:14px;color:var(--mute)}.cn-leg li{display:flex;gap:8px;align-items:center}
 @media(max-width:600px){.cn-leg{justify-items:center}.cn-tbl{font-size:13px}.cn-tbl td{padding:5px 3px}.cn-tbl td.cn-icao,.cn-tbl th.cn-icao{width:74px}.cn-tbl td.cn-icao span{font-size:11px;padding:2px 4px}.cn-tbl td.cn-m b{font-size:15px}.cn-tbl td.cn-f b{font-size:14px;padding:3px 5px;border-radius:7px}.cn-tbl td.cn-icao,.cn-tbl th.cn-icao{width:58px}.cn-tbl td{height:54px}.cn-tbl th{font-size:11px;padding:6px 2px}.cn-tbl thead tr:first-child th{font-size:11px}.cn-u{display:none}}
-.cn-wrap{padding:6px;overflow-x:auto}
+.cn-wrap{padding:0 6px 6px;overflow-x:auto}
 .cn-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:15px;min-width:0}
 .cn-tbl th{text-align:center;font-size:12px;font-weight:800;color:var(--mute);padding:8px 6px;border-bottom:1.5px solid var(--line)}
 .cn-tbl thead tr:first-child th{font-size:13px;letter-spacing:.04em;border-bottom:0}.cn-tbl th.e{color:var(--cn-e)}.cn-tbl th.w{color:var(--cn-w)}
@@ -420,7 +418,56 @@ function addCss() {
 .rs-item{background:var(--paper);border:1.5px solid transparent;border-radius:14px;padding:12px}.rs-item b{font-size:19px}.rs-item.on{border-color:var(--mag)}
 .rs-w{color:var(--ok)}.rs-d{color:var(--mag)}
 .rs-n{width:32px;height:32px;border-radius:50%;color:#fff;font-weight:800;display:grid;place-items:center}
-@media(max-width:600px){.rs-item b{font-size:16px}.rs-head,.rs-item{grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding-inline:8px}.rs-n{width:26px;height:26px;font-size:13px}}`;
+@media(max-width:600px){.rs-item b{font-size:16px}.rs-head,.rs-item{grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding-inline:8px}.rs-n{width:26px;height:26px;font-size:13px}}
+/* compact fields shared by the tools */
+.fx-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fx{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fx>span:first-child{font-size:13px;font-weight:700;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
+.fx-in{display:flex;align-items:center;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);min-height:50px;padding:0 4px 0 12px;min-width:0}
+.fx-in:focus-within{outline:3px solid var(--blue);outline-offset:1px}
+.fx-in input{flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--ink);font:600 22px ui-monospace,"SF Mono",Menlo,monospace;outline:none;padding:6px 0}
+.fx-in em{font-style:normal;font-weight:700;color:var(--mute);font-size:13px;padding:0 6px;white-space:nowrap}
+.fx-u{display:flex;gap:2px;background:var(--card);border-radius:9px;padding:2px}
+.fx-u button{min-height:38px;padding:0 9px;border:0;border-radius:7px;background:transparent;font-size:13px;font-weight:700;color:var(--mute)}
+.fx-u button.on{background:var(--navy);color:#fff}
+.fx .tl-seg2{margin:0;padding:3px;min-height:50px}.fx .tl-seg2 button{min-height:40px;padding:0 4px}
+.fx-chips{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}.fx-chips>span{font-size:12px;font-weight:700;color:var(--mute);margin-right:2px}
+.fx-chips .tl-chip.sm{min-height:34px;padding:0 10px;font-size:13px}
+.ib{min-height:40px;min-width:40px;padding:0;border-radius:11px;display:inline-grid;place-items:center;font-size:16px;font-weight:700}
+.fc-ac{margin-bottom:4px}.fc-ac button{min-height:44px;flex-direction:row;gap:8px}.fc-cap{margin:0 0 10px;font-size:12px}
+.fc-top{display:flex;align-items:center;gap:12px}.fc-top .fc-diff{margin:0}.fc-act{margin-left:auto;display:flex;gap:6px}
+.fc-res .fc-badge{font-size:17px;padding:9px 12px}.fc-res .fc-diff{font-size:32px}.fc-res .fc-diff small{font-size:15px}
+.fc-res .fc-sub{margin:6px 0 0;font-size:14px}.fc-res .fc-gauge{margin:12px 0 4px;height:18px}.fc-res .fc-scale{margin-bottom:10px}
+.fc-res .fc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}.fc-res .fc-grid>div{padding:8px 10px}.fc-res .fc-grid b{font-size:17px}
+.tl-wait .fc-badge{font-size:15px}.tl-wait .fc-formula{margin-top:10px}
+/* converter */
+.cv-cats{gap:6px;margin-bottom:12px}.cv-cats .tl-chip{min-height:36px;padding:0 12px;font-size:14px}
+.cv-card .tl-big{min-height:54px;margin-bottom:0}.cv-card .tl-big input{font-size:24px}.cv-card .tl-row{margin:10px 0 0}
+.cv-d{margin-top:10px}.cv-d .fx{max-width:220px}
+.tl-out{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}.tl-res{padding:9px 12px}.tl-res b{font-size:20px}.tl-res span{font-size:13px}
+/* china */
+.cn-top{display:grid;gap:12px}@media(min-width:900px){.cn-top{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+.cn-key{gap:14px}.cn-key .cn-globe{flex:0 0 96px;width:96px;height:96px}.cn-read{margin:0 0 6px;font-size:14px}.cn-key .cn-leg{font-size:13px}
+.cn-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.cn-bar .cn-band{margin:0;flex:0 1 420px}.cn-bar .cn-band button{min-height:40px}.cn-bar .cn-leg{display:none}
+.cn-r{margin-top:8px;min-height:44px;display:flex;align-items:center}.cn-r>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.cn-r b{font-size:20px}.cn-r small{color:var(--mute);font-size:13px;font-weight:600;flex-basis:100%}
+.cn-r .e .cn-pill{background:var(--cn-e)}.cn-r .w .cn-pill{background:var(--cn-w)}.cn-pill{color:light-dark(#fff,#08121f);padding:2px 9px;border-radius:8px}
+.cn-notes{margin-top:8px;font-size:14px}.cn-notes summary{cursor:pointer;font-weight:700;color:var(--blue);min-height:32px;display:flex;align-items:center}.cn-notes .tl-notes{font-size:14px}
+.cn-wrap{overflow:auto;-webkit-overflow-scrolling:touch}.cn-tbl thead{position:sticky;top:0;z-index:3}.cn-tbl thead th{background:var(--card);white-space:nowrap}.cn-tbl thead th.cn-icao{background:var(--paper)}
+@media(max-width:899px){.cn-key{display:none}.cn-bar .cn-leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}}
+@media(max-width:600px){.cn-bar{gap:6px}.cn-bar .cn-band{flex:1 1 100%}.cn-deg{display:none}.cn-q{display:grid;grid-template-columns:118px minmax(0,1fr);gap:0 12px;align-items:end}.cn-q .fx>span:first-child{font-size:12px}.cn-q .cn-r{margin:0}.cn-q .cn-r b{font-size:17px}.cn-q .cn-notes{grid-column:1/-1;margin-top:4px}.cn-notes summary{min-height:28px}}
+/* rest */
+.rs-in .tl-seg2{margin:10px 0 0}.rs-in .tl-seg2 button{min-height:44px}.rs-ic{color:var(--blue);display:inline-grid}
+.rs-top{display:flex;gap:10px;align-items:center;margin-bottom:10px}.rs-top>div{flex:1;min-width:0}
+.rs-live{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:12px;background:var(--paper);margin:0}.rs-live b{font-size:28px;line-height:1}.rs-live span{font-size:14px;color:var(--mute);line-height:1.25}.rs-live small{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.rs-out .tl-track{height:34px}.rs-out .rs-head{margin-top:10px;padding-bottom:4px}.rs-out .rs-list{gap:6px}.rs-out .rs-item{padding:8px 12px}.rs-out .rs-item b{font-size:18px}
+@media(max-width:600px){.fx-in input{font-size:20px}.fx-in{min-height:48px;padding-left:10px}.fx-in em{font-size:12px;padding:0 4px}.fx-u button{padding:0 7px;min-height:36px}.fc-ac small{display:none}.rs-in .tl-seg2 small{display:none}.rs-out .rs-item{padding:7px 8px}.rs-out .rs-item b{font-size:16px}.fc-res .fc-diff{font-size:28px}}
+@media(max-width:600px){.fx-chips{flex-wrap:nowrap;gap:5px}.fx-chips>span{display:none}.fx-chips .tl-chip.sm{flex:1;padding:0;min-height:32px;font-size:12.5px}
+.fc-res .fc-badge{font-size:14px;padding:8px 10px;white-space:nowrap}.fc-res .fc-diff{font-size:26px;white-space:nowrap}.fc-res .fc-sub{display:none}.fc-res .fc-gauge{margin-top:10px}
+.fc-res .fc-grid>div{padding:6px 9px}.fc-res .fc-grid b{font-size:15px}.fc-res .fc-grid span{display:none}.fc-ac button{min-height:38px}.fc-cap{margin-bottom:8px}.fx-g{gap:8px}
+.tl-card{padding:12px}.tl-shell{gap:10px}.tl-two{gap:10px}
+.cv-cats .tl-chip{min-height:34px;padding:0 10px;font-size:13px}.cv-cats{gap:5px;margin-bottom:10px}.tl-res{padding:7px 10px}.tl-res b{font-size:18px}.tl-out{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px}
+.rs-live b{font-size:22px}.rs-live{padding:6px 10px}.rs-out .tl-track{height:26px}.rs-out .rs-head{margin-top:6px}.rs-out .rs-item{padding:5px 8px}.rs-out .rs-list{gap:4px}.rs-in .tl-seg2 button{min-height:38px}.fx .tl-seg2{min-height:48px}}
+.tl-soon{text-align:center;padding:40px 20px;color:var(--mute)}.tl-soon h3{color:var(--ink);margin:10px 0 4px}`;
   document.head.appendChild(s);
 }
 
@@ -449,8 +496,10 @@ function renderBody() {
     const conv = st.conv ||= {};
     body.innerHTML = rvsmHTML(conv);
     $('cnq').oninput = () => rvsmCalc(conv);
-    body.querySelectorAll('[data-band]').forEach(b => b.onclick = () => { conv.cnBand = b.dataset.band; store.set({ conv }); renderBody(); });
+    body.querySelectorAll('[data-band]').forEach(b => b.onclick = () => { conv.cnBand = b.dataset.band; store.set({ conv }); renderBody(); fitTable(); });
     rvsmCalc(conv);
+  } else if (tab === 'hot') {
+    body.innerHTML = `<div class="tl-card tl-soon">${icon('hot', 40)}<h3>Holdover time tables</h3><p class="fc-sub">De-/anti-icing holdover times will be added here from the de-icing documents (fluid type, OAT and precipitation → HOT).</p></div>`;
   } else {
     const R = { ...REST_DEF, ...(st.rest3 || {}) }; st.rest3 = R;
     body.innerHTML = restHTML(R);
@@ -462,6 +511,15 @@ function renderBody() {
   }
 }
 
+// The China table scrolls inside its card so the page itself fits on one screen.
+function fitTable() {
+  const w = document.getElementById('cnWrap');
+  if (!w || !w.offsetParent) return;
+  const h = window.innerHeight - w.getBoundingClientRect().top - window.scrollY - 14;
+  w.style.height = Math.max(260, h) + 'px';
+  const hr = w.querySelector('tr.hit'); if (hr) w.scrollTop = hr.offsetTop - w.clientHeight / 2 + hr.offsetHeight / 2;
+}
+addEventListener('resize', () => requestAnimationFrame(fitTable));
 export function renderTools(el, sub, plansObj) {
   addCss();
   const st = store.get();
@@ -470,10 +528,10 @@ export function renderTools(el, sub, plansObj) {
   void plans;
   const tab = TOOLS.some(t => t[0] === (legacy[sub] || sub)) ? (legacy[sub] || sub) : 'fuel';
   const T = TOOLS.find(t => t[0] === tab);
-  el.innerHTML = `<div class="tl-shell">
-    <aside class="tl-side"><h1>Tools</h1><nav class="tl-nav" aria-label="Tools">${TOOLS.map(([k, t, d]) => `<a href="#tools-${k}"${k === tab ? ' aria-current="page"' : ''}><span class="ic">${icon(k)}</span><span><b>${t}</b><small>${d}</small></span></a>`).join('')}</nav></aside>
-    <div><div class="tl-head"><span class="ic">${icon(tab, 26)}</span><div><h2>${T[1]}</h2><p>${{ fuel: 'Expected fuel = remaining + uplift × density. Tolerance scales with fuel quantity from the full-tank figure.', conv: 'Type a value; every other unit updates at once.', rvsm: 'China metric cruising levels set against the ICAO world semicircle table.', rest: 'Split the rest time into equal rests and see each wake-up time.' }[tab]}</p></div></div>
-    <div id="tlBody"></div></div></div>`;
+  el.innerHTML = `<div class="tl-shell"><h1 class="sr">Tools</h1>
+    <nav class="tl-nav" aria-label="Tools">${TOOLS.map(([k, t, sh, d]) => `<a href="#tools-${k}"${k === tab ? ' aria-current="page"' : ''}><span class="ic">${icon(k)}</span><span class="tx"><b><span class="lg">${t}</span><span class="sh">${sh}</span></b><small>${d}</small></span></a>`).join('')}</nav>
+    <div id="tlBody" data-tab="${tab}"></div></div>`;
   ctx = { body: el.querySelector('#tlBody'), tab, st, plans };
   renderBody();
+  fitTable();
 }
