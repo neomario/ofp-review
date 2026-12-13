@@ -621,11 +621,28 @@ function applyTheme(t) {
   applyTheme(ls.get(THEME_KEY));
 })();
 
+/* ---------------- files shared to the iOS app ("Open in" / Share → OFP Review) ---------------- */
+// The native shell copies the shared file into the app and calls OFP_receiveFile(name, url) once the page has loaded.
+// Library documents (recognised from the file name) go to the library; anything else is reviewed as a flight plan.
+let storageReady; const storageP = new Promise(r => { storageReady = r; });
+window.OFP_receiveFile = async (name, url) => {
+  try {
+    if (!(await storageP)) { toast('No storage connection; reload the app.'); return; }
+    const blob = await (await fetch(url)).blob();
+    if (!/\.pdf$/i.test(name) && blob.type !== 'application/pdf') { toast('Only PDF files can be opened here.'); return; }
+    const file = new File([blob], name, { type: 'application/pdf' });
+    const d = detect(name);
+    if (d) { location.hash = 'library'; await bulkImport([file]); }
+    else { location.hash = 'home'; await addPlan(file); }
+  } catch (e) { prog(false); logError('Shared file', e, { name }); }
+};
+
 /* ---------------- start ---------------- */
 route();
 window.__ofpUp = true;   // index.html watchdog: the app started
 (async () => {
   [db, assets] = await Promise.all([claude.use('db'), claude.use('assets')]);
+  storageReady(db && assets);
   // the page was reloaded in the middle of a review: the browser ran out of memory or the tab was closed
   const busy = ls.get('ofpBusy');
   if (busy) { ls.set('ofpBusy', null); let b = {}; try { b = JSON.parse(busy); } catch (e) { } if (Date.now() - (b.at || 0) < 30 * 60000) lastStep = ls.get('ofpStep') || ''; logError('Page reloaded during a review (possibly out of memory)', new Error('page reloaded during review'), { size: b.size || null }); } ls.set('ofpStep', null);

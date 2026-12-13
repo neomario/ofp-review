@@ -122,8 +122,19 @@ struct OFPWebView: UIViewRepresentable {
             return nil
         }
 
+        // the page has loaded: files shared to the app can now be handed over
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            IncomingFiles.shared.deliver = { [weak webView] name, path in
+                let url = "ofp://localhost/_incoming/" + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)
+                guard let data = try? JSONSerialization.data(withJSONObject: [name, url]),
+                      let args = String(data: data, encoding: .utf8) else { return }
+                webView?.evaluateJavaScript("window.OFP_receiveFile && window.OFP_receiveFile(...\(args))", completionHandler: nil)
+            }
+        }
+
         // the system may end the page's process when memory runs low (very large PDFs): start it again
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            IncomingFiles.shared.deliver = nil
             webView.load(URLRequest(url: appStartURL))
         }
 
@@ -164,8 +175,11 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         var path = url.path
         if path.isEmpty || path == "/" { path = "/index.html" }
-        let file = root.appendingPathComponent(String(path.dropFirst())).standardizedFileURL
-        guard file.path.hasPrefix(root.path), let data = try? Data(contentsOf: file) else {
+        // files shared into the app are served from its temporary folder, everything else from the bundle
+        let base = path.hasPrefix("/_incoming/") ? IncomingFiles.folder.standardizedFileURL : root
+        let rel = path.hasPrefix("/_incoming/") ? String(path.dropFirst("/_incoming/".count)) : String(path.dropFirst())
+        let file = base.appendingPathComponent(rel).standardizedFileURL
+        guard file.path.hasPrefix(base.path), let data = try? Data(contentsOf: file) else {
             let r = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
             urlSchemeTask.didReceive(r)
             urlSchemeTask.didReceive(Data("not found".utf8))
